@@ -2,6 +2,8 @@
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
+const hostedMobile = location.protocol === "https:" && location.hostname.endsWith(".github.io");
+let mobileConnection = null;
 const state = {session: null, policy: "ppo", generator: "hybrid", pipeline: "voice", busy: false, dirty: false,
   pending: null, failed: null, selectedTurn: null, view: "conversation", status: null, recording: false, voiceDraft: null,
   playbackPhase: null, playbackTurn: null};
@@ -33,8 +35,16 @@ function human(value) {
 function percent(value, digits = 0) { return `${(Math.max(0, Math.min(1, Number(value) || 0)) * 100).toFixed(digits)}%`; }
 function clock(value) { return new Date(value).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"}); }
 
+function backendFetch(path, options) {
+  if (!hostedMobile) return fetch(path, options);
+  if (!mobileConnection || !path.startsWith("/api/")) throw new Error("Connect to your INSUREMIND backend first.");
+  const headers = new Headers(options.headers);
+  headers.set("Authorization", `Bearer ${mobileConnection.key}`);
+  return fetch(mobileConnection.backend + path, {...options, headers, credentials: "omit", redirect: "error"});
+}
+
 async function api(path, data) {
-  const response = await fetch(path, {method: data ? "POST" : "GET",
+  const response = await backendFetch(path, {method: data ? "POST" : "GET",
     headers: data ? {"Content-Type": "application/json"} : {}, body: data ? JSON.stringify(data) : undefined,
     signal: AbortSignal.timeout(path.endsWith("/messages") || path === "/api/sessions" ? 120000 : 15000)});
   const result = await response.json();
@@ -52,7 +62,7 @@ function abortableDelay(ms, signal) {
 async function speechRequest(path, options, waiting) {
   // Retry only pre-processing busy errors, preserving the same audio/request ID.
   for (let attempt = 0; ; attempt += 1) {
-    const response = await fetch(path, options);
+    const response = await backendFetch(path, options);
     if (response.ok) return response;
     const result = await response.json();
     if (response.status !== 503 || !["recognition_busy", "synthesis_busy"].includes(result.code) || attempt >= 4) {
@@ -842,4 +852,52 @@ async function initialize() {
   } else await newSession();
   setInterval(refreshStatus, 20000);
 }
-initialize();
+
+function parseMobileConnection(backend, key) {
+  const url = new URL(backend);
+  if (url.protocol !== "https:" || !/^[a-z0-9-]+\.trycloudflare\.com$/.test(url.hostname) ||
+      url.pathname !== "/" || url.port || url.username || url.password || url.search || url.hash) {
+    throw new Error("Enter the HTTPS tunnel URL from your private mobile link.");
+  }
+  if (!/^[A-Za-z0-9_-]{32,128}$/.test(key)) throw new Error("Enter the access key from your private mobile link.");
+  return {backend: url.origin, key};
+}
+
+function initializeMobile() {
+  const storageKey = "insuremind-mobile-connection";
+  const form = $("#mobile-connect-form"), dialog = $("#mobile-connect-dialog");
+  const backend = $("#mobile-backend"), key = $("#mobile-key"), error = $("#mobile-connect-error");
+  const button = $("#mobile-connect-button");
+  const supplied = new URLSearchParams(location.hash.slice(1));
+  if (location.hash) history.replaceState(null, "", location.pathname + location.search);
+  let saved;
+  try {saved = JSON.parse(sessionStorage.getItem(storageKey));} catch (_) {saved = null;}
+  backend.value = supplied.get("backend") || saved?.backend || "";
+  key.value = supplied.get("key") || saved?.key || "";
+  dialog.addEventListener("cancel", (event) => event.preventDefault());
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (button.disabled) return;
+    button.disabled = true; button.textContent = "Connecting…"; error.hidden = true;
+    try {
+      const next = parseMobileConnection(backend.value.trim(), key.value.trim());
+      mobileConnection = next;
+      await api("/api/status");
+      if (saved?.backend !== next.backend || saved?.key !== next.key) sessionStorage.removeItem("insurance-demo-session");
+      sessionStorage.setItem(storageKey, JSON.stringify(next));
+      key.value = "";
+      dialog.close();
+      void initialize();
+    } catch (problem) {
+      mobileConnection = null;
+      error.textContent = problem instanceof TypeError || problem instanceof SyntaxError
+        ? "Could not reach your backend. Check that its private HTTPS tunnel is running." : errorMessage(problem);
+      error.hidden = false;
+    } finally {button.disabled = false; button.textContent = "Connect";}
+  });
+  dialog.showModal();
+  if (backend.value && key.value) form.requestSubmit();
+}
+
+if (hostedMobile) initializeMobile();
+else void initialize();

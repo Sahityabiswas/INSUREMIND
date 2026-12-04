@@ -5,14 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#157454">
   <title>Insurance Sales Agent | Research Workspace</title>
-  <link rel="stylesheet" href="/styles.css">
-  <script src="/vendor/lucide.min.js" defer></script>
-  <script src="/audio.js" defer></script>
-  <script src="/app.js" defer></script>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="styles.css">
+  <script src="vendor/lucide.min.js" defer></script>
+  <script src="audio.js" defer></script>
+  <script src="app.js" defer></script>
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="/" aria-label="Insurance Sales Agent home">
+    <a class="brand" href="./" aria-label="Insurance Sales Agent home">
       <span class="brand-mark"><i data-lucide="shield-check"></i></span>
       <span>Insurance Sales Agent<span class="brand-caption">RESEARCH WORKSPACE</span></span>
     </a>
@@ -106,7 +107,7 @@
         <div class="benchmark-summary" id="benchmark-summary"></div>
         <div class="table-wrap"><table><caption id="results-caption">Held-out simulator results / Seed means</caption><thead><tr id="results-columns"></tr></thead><tbody id="results-table"></tbody></table></div>
         <div id="voice-metrics" class="voice-metrics"></div>
-        <div class="results-chart" id="text-chart" hidden><div class="section-heading"><h2>Text training reward</h2><span class="tiny-label">PPO / SEED 42</span></div><img src="/assets/reward-curve.png" alt="Recorded text PPO training reward curve from the original experiment" width="800" height="400"></div>
+        <div class="results-chart" id="text-chart" hidden><div class="section-heading"><h2>Text training reward</h2><span class="tiny-label">PPO / SEED 42</span></div><img src="assets/reward-curve.png" alt="Recorded text PPO training reward curve from the original experiment" width="800" height="400"></div>
         <p class="data-disclaimer" id="results-disclaimer"></p>
       </section>
     </main>
@@ -125,6 +126,16 @@
     </aside>
   </div>
   <div id="toast" class="toast" role="status" hidden></div>
+  <dialog id="mobile-connect-dialog" aria-labelledby="mobile-connect-title">
+    <h2 id="mobile-connect-title">Connect to INSUREMIND</h2>
+    <p>Enter the private mobile link details for your running INSUREMIND server.</p>
+    <form id="mobile-connect-form" class="mobile-connect-form">
+      <label>Backend URL<input id="mobile-backend" type="url" autocomplete="url" maxlength="256" required></label>
+      <label>Access key<input id="mobile-key" type="password" autocomplete="off" maxlength="128" required></label>
+      <p id="mobile-connect-error" class="voice-feedback" role="alert" hidden></p>
+      <button id="mobile-connect-button" class="button primary" type="submit">Connect</button>
+    </form>
+  </dialog>
   <dialog id="reset-dialog"><div class="dialog-icon"><i data-lucide="rotate-ccw"></i></div><h2>Start a new session?</h2><p>The current conversation will be replaced. Export it first to keep a record.</p><div class="dialog-actions"><button id="cancel-reset" class="button secondary">Cancel</button><button id="confirm-reset" class="button primary">New session</button></div></dialog>
 </body>
 </html>

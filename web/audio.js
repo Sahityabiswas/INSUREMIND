@@ -13,7 +13,7 @@ class LocalRecorder {
       if (this.cancelled) { await this.release(); return false; }
       this.context = new AudioContext();
       this.rate = this.context.sampleRate;
-      await this.context.audioWorklet.addModule("/audio-worklet.js");
+      await this.context.audioWorklet.addModule(new URL("audio-worklet.js", document.baseURI));
       if (this.cancelled) { await this.release(); return false; }
       this.node = new AudioWorkletNode(this.context, "microphone-capture");
       this.node.port.onmessage = ({data}) => {

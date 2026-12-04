@@ -183,6 +183,13 @@ Sessions stay in server memory for up to an hour of inactivity and are lost when
 Keep this research demo on localhost; it does not provide production authentication or policy issuance.
 Lucide 1.8.0 is vendored under `web/vendor/` with its license, so the UI needs no CDN or build step.
 
+### Mobile testing
+
+The [GitHub Pages interface](https://sahityabiswas.github.io/INSUREMIND/) connects to the Windows demo through
+`mobile_gateway.py` and a temporary HTTPS tunnel. Open the private pairing link to connect from a phone.
+The gateway accepts API calls from the Pages origin with the access key. The access key stays in the browser
+tab's session storage. The tunnel, gateway, and local demo must be running while you test.
+
 ### Sales wording in text and voice
 
 The live web and CLI sessions use [sales phrases](src/sales_phrases.py) adapted from the supplied
