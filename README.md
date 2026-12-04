@@ -186,7 +186,8 @@ Lucide 1.8.0 is vendored under `web/vendor/` with its license, so the UI needs n
 ### Mobile testing
 
 The [GitHub Pages interface](https://sahityabiswas.github.io/INSUREMIND/) connects to the Windows demo through
-`mobile_gateway.py` and a temporary HTTPS tunnel. Open the private pairing link to connect from a phone.
+`mobile_gateway.py` and a temporary HTTPS tunnel. Open the private pairing link to connect from a phone,
+or paste the whole link into the access key field on the Pages form.
 The gateway accepts API calls from the Pages origin with the access key. The access key stays in the browser
 tab's session storage. The tunnel, gateway, and local demo must be running while you test.
 
