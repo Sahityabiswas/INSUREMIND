@@ -853,13 +853,28 @@ async function initialize() {
   setInterval(refreshStatus, 20000);
 }
 
+function privateMobileLink(value) {
+  try {
+    const url = new URL(value);
+    if (url.origin !== location.origin || url.pathname.replace(/\/$/, "") !== location.pathname.replace(/\/$/, "")) return null;
+    const params = new URLSearchParams(url.hash.slice(1));
+    const backend = params.get("backend"), key = params.get("key");
+    return backend && key ? {backend, key} : null;
+  } catch (_) {return null;}
+}
+
 function parseMobileConnection(backend, key) {
-  const url = new URL(backend);
+  const clean = value => value.replace(/[\s\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g, "").replace(/^`+|`+$/g, "");
+  backend = clean(backend); key = clean(key);
+  const link = privateMobileLink(key) || privateMobileLink(backend);
+  if (link) {backend = clean(link.backend); key = clean(link.key);}
+  let url;
+  try {url = new URL(backend);} catch (_) {throw new Error("Paste your private mobile link, or enter the HTTPS backend URL.");}
   if (url.protocol !== "https:" || !/^[a-z0-9-]+\.trycloudflare\.com$/.test(url.hostname) ||
       url.pathname !== "/" || url.port || url.username || url.password || url.search || url.hash) {
     throw new Error("Enter the HTTPS tunnel URL from your private mobile link.");
   }
-  if (!/^[A-Za-z0-9_-]{32,128}$/.test(key)) throw new Error("Enter the access key from your private mobile link.");
+  if (!/^[A-Za-z0-9_-]{32,128}$/.test(key)) throw new Error("Paste the full access key, or paste your private mobile link into this field.");
   return {backend: url.origin, key};
 }
 
