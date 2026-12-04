@@ -83,6 +83,23 @@ def test_unusable_audio_does_not_advance_buyer_state(heard):
     assert record.engine.turn == 0 and not record.history and record.engine.need is None
     assert store.reply_audio(session["id"], wav_bytes(), "unclear") == result
     assert store.asr.calls == 1
+    assert bool(result.get("review")) == bool(heard)
+
+
+def test_unclear_direct_audio_can_be_corrected_without_recognizing_twice():
+    store = SessionStore()
+    store.asr = Recognizer("I need help in sure ants", .2)
+    session = store.create({"pipeline": "voice", "generator": "hybrid"})
+    preview = store.reply_audio(session["id"], wav_bytes(), "unclear-direct")
+    assert preview["review"] and preview["review_reason"] == "low_confidence"
+    assert preview["request_id"] == "unclear-direct" and preview["entry"] is None
+    assert not store.get(session["id"]).history
+    corrected = store.reply(session["id"], {"message": "I need health insurance for my family.",
+        "request_id": "corrected", "transcript_request_id": preview["request_id"]})
+    assert corrected["voice"]["reviewed"] and corrected["voice"]["corrected"]
+    assert corrected["voice"]["acoustic_emotion"] == preview["acoustic_emotion"]
+    assert corrected["response"]["state"]["need"] == "FAMILY_HEALTH"
+    assert corrected["turn"] == 1 and store.asr.calls == 1
 
 
 def test_low_confidence_stop_closes_and_can_replay():
@@ -91,6 +108,7 @@ def test_low_confidence_stop_closes_and_can_replay():
     session = store.create({"pipeline": "voice", "generator": "hybrid"})
     result = store.reply_audio(session["id"], wav_bytes(), "stop")
     assert result["accepted"] and result["entry"]["response"]["closed"]
+    assert not result.get("review")
     assert result["entry"]["response"]["action"] == "RESPECT_REJECTION"
     assert store.reply_audio(session["id"], wav_bytes(), "stop") == result
     with pytest.raises(APIError, match="ended"):
@@ -131,6 +149,56 @@ def test_playback_only_uses_a_stored_checked_response(monkeypatch):
     for turn in (0, True, "1", 2):
         with pytest.raises(APIError):
             store.speak(session["id"], turn)
+
+
+def test_recognition_and_synthesis_have_independent_busy_locks(monkeypatch):
+    store = SessionStore()
+    store.asr = Recognizer()
+    session = store.create({"pipeline": "voice", "generator": "template"})
+    def synthesize(self, text, path):
+        path.write_bytes(wav_bytes())
+    monkeypatch.setattr("src.speech.WindowsTTS.synthesize", synthesize)
+    with store.tts_lock:
+        entry = store.reply_audio(session["id"], wav_bytes(), "during-playback")["entry"]
+        assert entry["turn"] == 1
+        with pytest.raises(APIError) as busy:
+            store.speak(session["id"], 1)
+        assert busy.value.code == "synthesis_busy"
+    with store.speech_lock:
+        assert store.speak(session["id"], 1) == wav_bytes()
+        with pytest.raises(APIError) as busy:
+            store.reply_audio(session["id"], wav_bytes(), "during-recognition")
+        assert busy.value.code == "recognition_busy"
+    assert not store.tts_lock.locked() and not store.speech_lock.locked()
+    retried = store.reply_audio(session["id"], wav_bytes(), "during-recognition")
+    assert retried["entry"]["turn"] == 2
+    assert store.reply_audio(session["id"], wav_bytes(), "during-recognition") == retried
+    assert store.asr.calls == 2
+
+
+def test_synthesis_failure_releases_only_its_lock(monkeypatch):
+    from src.speech import SpeechError
+    store = SessionStore()
+    session = store.create({"generator": "template"})
+    store.reply(session["id"], {"message": "Please stop.", "request_id": "one"})
+    def fail(*args):
+        raise SpeechError("Test synthesis failure")
+    monkeypatch.setattr("src.speech.WindowsTTS.synthesize", fail)
+    with store.speech_lock:
+        with pytest.raises(APIError, match="Speech output unavailable") as error:
+            store.speak(session["id"], 1)
+        assert error.value.code is None
+        assert store.speech_lock.locked() and not store.tts_lock.locked()
+
+
+def test_temporary_speech_errors_have_machine_readable_codes(demo_url, monkeypatch):
+    def busy(*args):
+        raise APIError(503, "Speech synthesis is busy.", code="synthesis_busy")
+    monkeypatch.setattr(SessionStore, "speak", busy)
+    with pytest.raises(HTTPError) as error:
+        request(demo_url + "/api/sessions/test/speech", {"turn": 1})
+    assert error.value.code == 503
+    assert json.load(error.value) == {"error": "Speech synthesis is busy.", "code": "synthesis_busy"}
 
 
 def test_api_speech_assets_and_recorded_results(demo_url):

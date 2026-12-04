@@ -1,5 +1,6 @@
 """Local audio adapters and a voice session using the project's real conversation core."""
 from dataclasses import asdict, dataclass
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -11,6 +12,8 @@ import time
 import wave
 
 import numpy as np
+
+from .spoken_numbers import normalize_english_numbers
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE_RATE = 16000
@@ -50,9 +53,19 @@ def write_wav(path, pcm):
         audio.writeframes(pcm)
 
 
+@lru_cache(maxsize=1)
+def _native_number_normalizer():
+    try:
+        from text_to_num import alpha2digit
+    except (ImportError, OSError):
+        return None
+    return alpha2digit
+
+
 def normalize_spoken_text(text):
-    from text_to_num import alpha2digit
-    text = alpha2digit(text.strip(), "en", threshold=0)
+    text = text.strip()
+    native = _native_number_normalizer()
+    text = native(text, "en", threshold=0) if native else normalize_english_numbers(text)
     # Keep the numeric value and the original transcript; do not infer premium units.
     return re.sub(r"\s+", " ", text)
 
@@ -65,6 +78,7 @@ class Transcript:
     audio_seconds: float
     asr_seconds: float
     model: str
+    number_normalizer: str | None = None
 
 
 class VoskASR:
@@ -128,7 +142,8 @@ class VoskASR:
             raise NoSpeechError("The recognizer could not identify speech; please repeat")
         return Transcript(text, normalize_spoken_text(text),
                           float(np.mean([w["conf"] for w in words])) if words else 0.0,
-                          duration, time.perf_counter() - start, self.model_name)
+                          duration, time.perf_counter() - start, self.model_name,
+                          "text2num" if _native_number_normalizer() else "python_fallback")
 
 
 class WindowsTTS:

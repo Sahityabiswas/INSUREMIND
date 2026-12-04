@@ -180,7 +180,7 @@ def extract_needs(text):
 
 def live_cues(text):
     """Explicit live-dialogue cues; these do not rewrite the trained NLP classifier."""
-    t = text.lower().strip()
+    t = text.lower().strip().replace("’", "'")
     payment = bool(re.search(r"\b(?:payment|premium|cost|price|pay)\b", t)
                    and re.search(r"\b(?:what|how much|tell me|calculate)\b", t))
     product_request = bool(re.search(r"\b(?:i need|we need|looking for|i want)\b", t)
@@ -196,6 +196,15 @@ def live_cues(text):
     if re.search(r"\b(?:not (?:happy|ready|willing) to|(?:don't|do not) (?:ask|want to share))\b", t):
         cooperative = one_at_a_time = False
     family_approval = bool(re.search(r"\b(?:family approval|(?:ask|discuss|check) (?:with )?my (?:family|wife|husband|partner))\b", t))
+    pause = None
+    if re.search(r"\b(?:(?:i'm|i am|we're|we are) (?:a little |a bit )?too busy|"
+                 r"(?:i|we) (?:don't|do not) have time|(?:can|could) we (?:talk|continue) later)\b"
+                 r"|^(?:too busy(?: right now)?|not a good time)[.!]?$", t):
+        pause = "buyer_busy"
+    elif family_approval:
+        pause = "family_discussion"
+    elif re.search(r"\b(?:need (?:some |more )?time to think|(?:need|want|would like) to think (?:it over|about it)|not ready (?:yet|to (?:buy|apply|proceed)))\b", t):
+        pause = "take_time"
     bare_amount = re.fullmatch(
         r"(?:around|about|roughly|approximately|approx\.?)?\s*(?:rs\.?|inr|\u20b9)?\s*"
         r"(\d[\d,]*(?:\.\d+)?)\s*(lakhs?|l|crores?|k|thousand)?", t)
@@ -214,4 +223,5 @@ def live_cues(text):
     return {"payment_question": payment, "product_request": product_request,
             "cooperative": cooperative, "one_at_a_time": one_at_a_time,
             "ready_to_proceed": ready, "acknowledged": acknowledged,
-            "family_approval": family_approval, "amount": amount, "amount_kind": kind, "period": period}
+            "family_approval": family_approval, "sales_pause": pause,
+            "amount": amount, "amount_kind": kind, "period": period}

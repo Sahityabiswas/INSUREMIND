@@ -1,24 +1,33 @@
 # Insurance Sales Conversational RL Agent
-Spec: `../Insurance_Sales_RL_Agent_Project_Specification.md`
+
+[Project specification](docs/project_specification.md)
+
 Architecture: `UNDERSTAND -> STATE -> PPO(action) -> STRATEGY -> VERIFY -> GENERATE -> SIMULATE -> REWARD -> LEARN`.
 PPO chooses the action, the product engine controls eligible facts, and templates or a local LLM verbalize
 the assigned strategy. This is an academic prototype with synthetic products and simulated customers.
 
-## Setup (venv `term_project`)
+## Windows Setup
+
+Run these commands from the repository root on a fresh checkout. Git LFS downloads the checked-in
+transformer weights. The setup scripts fetch the pretrained emotion and speech models into `.runtime/`.
+
 ```powershell
-Set-Location 'D:\insurence seller\insurance_sales_agent'
+git lfs pull
+python -m venv ../term_project
 & '..\term_project\Scripts\python.exe' -m pip install -r requirements.txt
 & '..\term_project\Scripts\python.exe' -m pip install -r requirements-understanding.txt -r requirements-voice.txt
+& '..\term_project\Scripts\python.exe' setup_understanding.py
+& '..\term_project\Scripts\python.exe' setup_voice.py --download-model
 ```
-The existing `term_project` environment is reused. On a new machine create it with `python -m venv ../term_project`.
+
+Reuse the existing `term_project` environment if it is already set up.
 
 ## Run the Project
 
-The trained text/voice checkpoints and installed models on this machine are ready to use. Training is
-not required each time you start the project. For the integrated browser workspace:
+The checked-in text and voice checkpoints are ready to use after setup. Start the browser workspace
+from the repository root.
 
 ```powershell
-Set-Location 'D:\insurence seller\insurance_sales_agent'
 & '..\term_project\Scripts\python.exe' demo_server.py
 ```
 
@@ -33,6 +42,16 @@ button for manual playback. This uses the actual trained project, not a
 separate mock agent. MiniLM + RoBERTa is the default classifier. The old Naive Bayes baseline and
 text-trained policy remain selectable. Restart the server and start a new session after code updates.
 
+Unclear recognized speech now opens an editable transcript automatically, even with **Review speech**
+off; the agent advances only after you confirm it. Silence still asks for another recording. Temporary
+speech-service busy responses are retried with the same request ID, without adding duplicate turns.
+Recognition and speech synthesis use separate locks, so preparing an answer's audio does not block
+recognizing the next recording. Reply buttons show preparation/playback state and can cancel playback.
+The browser remembers only the **Review speech** and **Spoken replies** preferences, not recordings.
+
+The [23 October 2026 verification](docs/verification-2026-10-23.md) records the earlier
+128-test integration run, desktop and mobile browser checks, and three accepted local LLM replies.
+
 ## Transformer and Acoustic Understanding
 
 MiniLM-L6 is fully fine-tuned for nine intents (softmax) and ten simultaneous objections (independent
@@ -41,10 +60,9 @@ heuristic mapping to the eight project categories. It is not an eight-category f
 The waveform also goes to pretrained wav2vec2 emotion recognition before the temporary audio is deleted.
 Its four labels and uncertainty stay separate from text emotion and never supply consent or PPO state.
 
-Models are already installed and trained here. On a fresh machine:
+To train replacement checkpoints after setup:
 
 ```powershell
-& '..\term_project\Scripts\python.exe' setup_understanding.py
 & '..\term_project\Scripts\python.exe' train_understanding.py
 & '..\term_project\Scripts\python.exe' train_voice.py --config configs/voice_transformer.yaml
 ```
@@ -101,7 +119,6 @@ speech synthesis. Speech-model weights are pretrained. `train_understanding.py` 
 baseline reports remain unchanged.
 
 ```powershell
-Set-Location 'D:\insurence seller\insurance_sales_agent'
 & '..\term_project\Scripts\python.exe' -m pip install -r requirements-voice.txt
 & '..\term_project\Scripts\python.exe' setup_voice.py --download-model
 & '..\term_project\Scripts\python.exe' voice.py --age 35
@@ -130,7 +147,6 @@ buyer performance. Setup, architecture, training details and limitations: [Voice
 
 ## Demonstration UI
 ```powershell
-Set-Location 'D:\insurence seller\insurance_sales_agent'
 & '..\term_project\Scripts\python.exe' demo_server.py
 ```
 Open [the local demo](http://127.0.0.1:8765). The server binds to the local machine only.
@@ -166,6 +182,23 @@ defaults to `llama3.2:3b`, configurable with `INSURANCE_LLM_MODEL`. Template mod
 Sessions stay in server memory for up to an hour of inactivity and are lost when the server restarts.
 Keep this research demo on localhost; it does not provide production authentication or policy issuance.
 Lucide 1.8.0 is vendored under `web/vendor/` with its license, so the UI needs no CDN or build step.
+
+### Sales wording in text and voice
+
+The live web and CLI sessions use [sales phrases](src/sales_phrases.py) adapted from the supplied
+LeadSquared, InsuranceSplash, Text Request and Yonyx examples. The phrase bank organizes wording by
+discovery, existing cover, cost, other objections, comparison, follow-up and the next step. Template
+replies use these phrases directly. Ollama gets a short example for relevant turns and can adapt it.
+
+- **Discovery and existing cover.** Ask what the buyer wants to protect and what their current policy covers.
+- **Objections and comparison.** Acknowledge the concern and focus on the coverage, limitations or budget that matter to the buyer.
+- **Time to decide.** Try “I need to think about it,” “I'm too busy right now,” or “I need to discuss it with my family.” The agent pauses the discussion and leaves the session open for the buyer to resume.
+- **Next step.** Offer a recap or a summary for getting a verified quote when the buyer indicates they want to proceed.
+
+The response API and exported transcript include `sales_scenario` when a phrase group guides the reply.
+The browser shows this under **Sales scenario** in the runtime trace. Pause replies use the deterministic
+route even in LLM mode. Product wording uses eligible catalogue facts, and explicit stop requests end
+the session. Saved benchmark results use their original phrasing and do not measure this live wording change.
 
 ### Verification
 

@@ -5,6 +5,7 @@ from urllib.request import Request, urlopen
 
 import pytest
 
+import demo_server
 from demo_server import APIError, DemoServer, SessionStore, validate_settings
 
 
@@ -33,15 +34,19 @@ def test_demo_session_replay_and_safe_exit(demo_url):
     first = request(messages, {"message": "I need health insurance for my family.", "request_id": "first"})
     assert first["response"]["state"]["need"] == "FAMILY_HEALTH"
     assert first["response"]["source"] == "template"
+    assert first["response"]["sales_scenario"] == "initial_discovery"
     assert request(messages, {"message": first["customer"], "request_id": "first"}) == first
     with pytest.raises(HTTPError) as conflict:
         request(messages, {"message": "Different text", "request_id": "first"})
     assert conflict.value.code == 409
+    pause = request(messages, {"message": "I need to think about it.", "request_id": "pause"})
+    assert pause["response"]["sales_scenario"] == "take_time"
+    assert pause["response"]["action"] == "FOLLOW_UP" and not pause["response"]["closed"]
     stop = request(messages, {"message": "No, I am not interested. Please stop.", "request_id": "stop"})
     assert stop["response"]["action"] == "RESPECT_REJECTION"
     assert stop["response"]["closed"]
     snapshot = request(f"{demo_url}/api/sessions/{session['id']}")
-    assert len(snapshot["history"]) == 2 and snapshot["closed"]
+    assert len(snapshot["history"]) == 3 and snapshot["closed"]
     with pytest.raises(HTTPError) as closed:
         request(messages, {"message": "Again", "request_id": "next"})
     assert closed.value.code == 409
@@ -96,6 +101,21 @@ def test_demo_assets_and_measured_results(demo_url):
     results = request(demo_url + "/api/results")["metrics"]
     assert {row["agent"] for row in results} == {"random", "rule", "supervised", "ppo"}
     assert all(isinstance(row["avg_reward"], float) for row in results)
+
+
+def test_voice_readiness_without_native_number_converter(monkeypatch, tmp_path):
+    model = tmp_path / "am" / "final.mdl"
+    model.parent.mkdir()
+    model.touch()
+    voice_artifacts = demo_server.voice_artifacts
+
+    def local_artifacts(*args, **kwargs):
+        config, output, checkpoint, nlp_path = voice_artifacts(*args, **kwargs)
+        return {**config, "asr": {**config["asr"], "model_path": str(tmp_path)}}, output, checkpoint, nlp_path
+
+    monkeypatch.setattr(demo_server, "voice_artifacts", local_artifacts)
+    monkeypatch.setattr(demo_server.importlib.util, "find_spec", lambda name: object() if name == "vosk" else None)
+    assert demo_server.runtime_status()["voice"]["asr_ready"]
 
 
 def test_demo_rejects_malformed_json(demo_url):

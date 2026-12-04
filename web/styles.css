@@ -274,5 +274,7 @@ dialog p{font-size:12px;line-height:1.8;color:#89988e;margin:12px 0 23px}
 .trace-details[open]>summary{margin-bottom:12px}
 .trace-details>summary:focus-visible{outline:2px solid var(--green);outline-offset:4px}
 .trace-row>span{overflow-wrap:anywhere}
+.replay-button[data-playback="preparing"] svg{animation:spin 1s linear infinite}
+.replay-button[aria-pressed="true"]{color:#326885;background:#edf5f9}
 .stage-strip{flex-wrap:wrap}
 @media(max-width:650px){.voice-toolbar{gap:6px;font-size:9px}.voice-toolbar>.checkbox-label{font-size:9px}.composer-actions{gap:1px}.composer-role{font-size:9px}#character-count{margin-left:4px;font-size:8px}.stage-strip>span{font-size:8px}.stage-strip{padding-left:16px;padding-right:16px}.recording-strip{font-size:10px}.conversation-meta .tag{white-space:normal;text-align:right}.benchmark-stat strong{font-size:19px}}

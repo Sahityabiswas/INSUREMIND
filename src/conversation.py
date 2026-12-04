@@ -7,6 +7,7 @@ from .agents import rule_policy
 from .common import ACTIONS, PROFILES
 from .generation import ResponseGenerator
 from .dialogue_flow import DiscoveryFlow
+from .sales_phrases import PAUSE_PHRASES
 from .sim_env import action_mask
 from .state_products import Memory, build_state, encode, STATE_DIM, recommend
 
@@ -15,7 +16,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 class ConversationSession:
     def __init__(self, policy="ppo", generator="template", profile="HESITANT", age=None, budget="unknown",
-                 checkpoint=None, predictor=None, nlp_backend=None):
+                 checkpoint=None, predictor=None, nlp_backend=None, *, sales_phrases=True):
         if policy not in ("ppo", "rule") or profile not in PROFILES:
             raise ValueError("Invalid policy or customer profile")
         self.policy_name = policy
@@ -31,7 +32,7 @@ class ConversationSession:
         if self.nlp_backend not in ("nb", "transformer"):
             raise ValueError("Invalid NLP backend")
         self.predictor = predictor or (get_predictor() if self.nlp_backend == "transformer" else lambda text: nlp.predict(text, backend="nb"))
-        self.generator = ResponseGenerator(generator)
+        self.generator = ResponseGenerator(generator, sales_phrases=sales_phrases)
         self.memory = Memory()
         self.responses = []
         self.closed = False
@@ -54,6 +55,9 @@ class ConversationSession:
         understanding = dict(raw_understanding)
         entities = nlp.extract_needs(text)
         cues = nlp.live_cues(text)
+        pause = cues["sales_pause"] if self.generator.sales_phrases else None
+        if pause:
+            cues["ready_to_proceed"] = False
         previous_need = self.need
         sources = {key: "nlp_model" for key in ("intent", "emotion", "objection")}
         if not entities["stop_requested"]:
@@ -63,6 +67,9 @@ class ConversationSession:
                 sources["intent"] = "explicit_cue"
             if cues["family_approval"]:
                 understanding.update(objection="NEED_FAMILY_APPROVAL", objection_conf=None)
+                sources["objection"] = "explicit_cue"
+            elif pause:
+                understanding.update(objection="NOT_READY", objection_conf=None)
                 sources["objection"] = "explicit_cue"
             elif entities["objection_hint"] != "NONE":
                 understanding.update(objection=entities["objection_hint"], objection_conf=None)
@@ -119,6 +126,8 @@ class ConversationSession:
                 guided_task = self.discovery.task(self.discovery_context())
                 if guided_task:
                     task, decision_reason = guided_task, "guided_discovery"
+            if pause and not cues["payment_question"]:
+                task, decision_reason = pause, "buyer_requested_pause"
         stage = "REJECTION" if stop else "DISCOVERY" if not self.need and self.turn else "GREETING" if self.turn == 0 else "OBJECTION_HANDLING" if understanding["objection"] != "NONE" else "COMMITMENT" if cues["ready_to_proceed"] else "EVALUATION"
         if not stop and (task == "clarify_need" or task and task.startswith("discovery_")):
             stage = "DISCOVERY"
@@ -149,6 +158,8 @@ class ConversationSession:
             mask = [action == "ASK_CLARIFYING_QUESTION" for action in ACTIONS]
         elif task in ("guided_review", "handoff_summary"):
             mask = [action == ("EXPLAIN_PRODUCT" if available else "ASK_CLARIFYING_QUESTION") for action in ACTIONS]
+        elif task in PAUSE_PHRASES:
+            mask = [action == "FOLLOW_UP" for action in ACTIONS]
         info = {"state": state, "sales_stage": stage, "objection": understanding["objection"],
                 "need_known": bool(self.need), "action_mask": mask, "customer_text": text}
         observation = np.asarray(encode(state), dtype=np.float32)
@@ -175,6 +186,8 @@ class ConversationSession:
         policy_action, decision_source = action, self.policy_name
         if decision_reason == "guided_discovery":
             decision_source = "guided_workflow"
+        elif task in PAUSE_PHRASES:
+            decision_source = "conversation_guard"
         if not stop and task in ("clarify_amount", "explain_payment"):
             action = "AFFORDABILITY_FRAMING" if task == "explain_payment" and available else "ASK_CLARIFYING_QUESTION"
             decision_source = "conversation_guard"

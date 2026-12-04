@@ -256,7 +256,7 @@ class SpeechInsuranceEnv(gym.Env):
         super().reset(seed=seed)
         _, info = self.env.reset(seed=seed, options=options)
         self.session = ConversationSession("rule", profile=self.env.sim.profile, age=self.env.sim.age,
-                                           predictor=self.predictor)
+                                           predictor=self.predictor, sales_phrases=False)
         self.initial_objection = self.env.sim.s["objection"] != "NONE"
         self.done = False
         return self._prepare(info)

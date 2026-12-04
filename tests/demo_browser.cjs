@@ -72,8 +72,9 @@ async function main() {
 
     await page.locator("[data-generator='template']").click();
     await apply();
-    const first = await send("I need health insurance for my family.");
+    const first = await send("I need health insurance for my family.", 60000);
     assert.strictEqual(first.response.understanding.classifier.backend, "transformer");
+    assert.strictEqual(first.response.sales_scenario, "initial_discovery");
     assert((await page.locator("#runtime-trace").textContent()).includes("MiniLM"));
     assert.strictEqual(first.response.state.need, "FAMILY_HEALTH");
     assert.strictEqual(first.response.source, "template");
@@ -84,6 +85,11 @@ async function main() {
     assert((await page.locator("#action-name").textContent()) !== "Awaiting buyer");
     await screenshot("ui-desktop-chat.png");
 
+    const pause = await send("I need to think about it.");
+    assert.strictEqual(pause.response.action, "FOLLOW_UP");
+    assert.strictEqual(pause.response.sales_scenario, "take_time");
+    assert(!pause.response.closed && !pause.response.llm_attempted);
+    assert((await page.locator("#runtime-trace").textContent()).includes("Take Time"));
     const rejection = await send("No, I am not interested. Please stop.");
     assert.strictEqual(rejection.response.action, "RESPECT_REJECTION");
     await page.waitForFunction(() => document.querySelector("#message").disabled);
@@ -93,15 +99,17 @@ async function main() {
     const download = await downloadPromise;
     const transcript = path.join(artifacts, "ui-transcript.json");
     await download.saveAs(transcript);
-    assert.strictEqual(JSON.parse(fs.readFileSync(transcript, "utf8")).history.length, 2);
+    const exported = JSON.parse(fs.readFileSync(transcript, "utf8")).history;
+    assert.strictEqual(exported.length, 3);
+    assert.strictEqual(exported[1].response.sales_scenario, "take_time");
     const session = await page.locator("#session-label").textContent();
     await page.reload();
-    await page.waitForFunction(() => document.querySelector("#turn-count").textContent === "2 turns");
+    await page.waitForFunction(() => document.querySelector("#turn-count").textContent === "3 turns");
     assert.strictEqual(await page.locator("#session-label").textContent(), session);
     assert(await page.locator("#conversation-closed").isVisible());
     await page.locator("#new-session").click();
     await page.locator("#cancel-reset").click();
-    assert.strictEqual(await page.locator("#turn-count").textContent(), "2 turns");
+    assert.strictEqual(await page.locator("#turn-count").textContent(), "3 turns");
     await reset();
     console.log("PASS text conversation, rejection, export, restore, reset confirmation");
 
@@ -228,6 +236,8 @@ async function main() {
       await page.waitForFunction(() => document.querySelector("#turn-count").textContent === "1 turn");
       const capturedEntry = await page.evaluate(() => state.session.history[0]);
       assert.strictEqual(capturedEntry.response.state.need, "FAMILY_HEALTH");
+      assert(["text2num", "python_fallback"].includes(capturedEntry.voice.transcript.number_normalizer));
+      assert((await page.locator("#runtime-trace").textContent()).includes("Spoken numbers"));
       assert.strictEqual(capturedEntry.voice.acoustic_emotion.source, "audio_waveform");
       assert(["estimated", "uncertain"].includes(capturedEntry.voice.acoustic_emotion.status));
       assert(!(await page.locator("#transcript-review").isVisible()), "No Send confirmation for direct voice turns");
@@ -318,6 +328,7 @@ async function main() {
       await page.locator("#dismiss-error").click();
       await page.evaluate(() => { navigator.mediaDevices.getUserMedia = window.__getUserMedia; });
       console.log("PASS direct voice answers, automatic native TTS, separate vocal/text emotion, optional review, capture cleanup and permission failure");
+      await require("./voice_reliability_browser.cjs")(browser, url, artifacts, voiceWav);
     }
     await page.locator("[data-generator='template']").click();
     await apply();
@@ -342,6 +353,7 @@ async function main() {
     await screenshot("ui-mobile-chat.png");
     await page.locator(".message-inspect").click();
     assert(await page.locator(".inspector-panel").isVisible());
+    assert((await page.locator("#runtime-trace").textContent()).includes("Initial Discovery"));
     await screenshot("ui-mobile-inspector.png");
     await page.locator(".mobile-panels [data-panel='chat']").click();
     await page.setViewportSize({width: 320, height: 740});

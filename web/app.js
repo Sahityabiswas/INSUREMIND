@@ -3,7 +3,8 @@
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const state = {session: null, policy: "ppo", generator: "hybrid", pipeline: "voice", busy: false, dirty: false,
-  pending: null, failed: null, selectedTurn: null, view: "conversation", status: null, recording: false, voiceDraft: null};
+  pending: null, failed: null, selectedTurn: null, view: "conversation", status: null, recording: false, voiceDraft: null,
+  playbackPhase: null, playbackTurn: null};
 const scenarios = {
   family: {age: 35, budget: "low", profile: "FAMILY_ORIENTED", message: "I need health insurance for my family."},
   coverage: {age: 42, budget: "mid", profile: "LOYAL_TO_EXISTING_INSURER", message: "I already have a 5 lakh health policy. Do I need additional cover?"},
@@ -39,6 +40,41 @@ async function api(path, data) {
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
   return result;
+}
+function abortableDelay(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) {reject(signal.reason); return;}
+    const abort = () => {clearTimeout(timer); reject(signal.reason);};
+    const timer = setTimeout(() => {signal.removeEventListener("abort", abort); resolve();}, ms);
+    signal.addEventListener("abort", abort, {once: true});
+  });
+}
+async function speechRequest(path, options, waiting) {
+  // Retry only pre-processing busy errors, preserving the same audio/request ID.
+  for (let attempt = 0; ; attempt += 1) {
+    const response = await fetch(path, options);
+    if (response.ok) return response;
+    const result = await response.json();
+    if (response.status !== 503 || !["recognition_busy", "synthesis_busy"].includes(result.code) || attempt >= 4) {
+      throw new Error(result.error || `Speech request failed (${response.status}).`);
+    }
+    waiting?.(true);
+    await abortableDelay(Math.min(500 * 2 ** attempt, 2000), options.signal);
+    waiting?.(false);
+  }
+}
+function voicePreferences(save = false) {
+  try {
+    if (save) {
+      localStorage.setItem("insurance-voice-preferences", JSON.stringify({
+        review: $("#review-transcript").checked, speak: $("#auto-speak").checked,
+      }));
+    } else {
+      const preferences = JSON.parse(localStorage.getItem("insurance-voice-preferences") || "{}");
+      if (typeof preferences?.review === "boolean") $("#review-transcript").checked = preferences.review;
+      if (typeof preferences?.speak === "boolean") $("#auto-speak").checked = preferences.speak;
+    }
+  } catch (_) { /* Storage is optional; private/restricted browsers keep the page defaults. */ }
 }
 function errorMessage(error) {
   return error.name === "TimeoutError" ? "The request timed out. Retry or use template mode." :
@@ -117,12 +153,28 @@ function controls() {
   $("#send").dataset.tooltip = state.voiceDraft ? "Confirm transcript and send" : "Send message";
   $("#auto-speak").disabled = !voice?.tts_available;
   $$("[data-speak]").forEach((node) => {node.disabled = locked || !voice?.tts_available;});
+  let changedIcon = false;
+  $$("[data-speak]").forEach((node) => {
+    const phase = Number(node.dataset.speak) === state.playbackTurn ? state.playbackPhase : null;
+    const label = phase ? `Stop response ${node.dataset.speak}` : `Play response ${node.dataset.speak}`;
+    node.setAttribute("aria-label", label);
+    node.setAttribute("aria-pressed", String(Boolean(phase)));
+    node.dataset.tooltip = phase === "preparing" ? "Cancel speech preparation" : phase ? "Stop playback" : "Play checked response";
+    if (node.dataset.playback !== (phase || "idle")) {
+      node.dataset.playback = phase || "idle";
+      node.replaceChildren(icon(phase === "preparing" ? "loader-circle" : phase ? "volume-x" : "volume-2"));
+      changedIcon = true;
+    }
+  });
+  if (changedIcon) icons();
   $("#speech-status").textContent = !voice ? "Checking speech" : !voice.asr_ready ? "Speech model unavailable" :
     state.session?.settings.pipeline === "voice" ? "Local Vosk / English" : "Text-trained pipeline";
   $("#export").disabled = !state.session?.history.length;
   $("#conversation-closed").hidden = !closed;
-  $("#response-status").classList.toggle("busy", state.busy);
-  const status = state.recording ? "Microphone active" : state.busy ? "Processing input" : closed ? "Session closed" : state.dirty ? "Profile changes pending" : state.session ? "Ready" : "Connecting";
+  $("#response-status").classList.toggle("busy", state.busy || state.playbackPhase === "preparing");
+  const status = state.recording ? "Microphone active" : state.busy ? "Processing input" :
+    state.playbackPhase === "preparing" ? "Preparing reply audio" : state.playbackPhase === "playing" ? "Speaking reply" :
+    closed ? "Session closed" : state.dirty ? "Profile changes pending" : state.session ? "Ready" : "Connecting";
   $("#response-status").replaceChildren(element("span", "status-dot"), document.createTextNode(status));
   if (state.status) {
     if (!(state.pipeline === "voice" ? voice.ppo_ready : state.status.ppo_ready)) $("[data-policy='ppo']").disabled = true;
@@ -205,7 +257,7 @@ function renderMessage(role, text, entry) {
     speak.setAttribute("aria-label", `Play response ${entry.turn}`);
     speak.dataset.tooltip = "Play checked response";
     speak.append(icon("volume-2"));
-    speak.onclick = () => playResponse(entry);
+    speak.onclick = () => state.playbackTurn === entry.turn ? stopPlayback() : playResponse(entry);
     footer.append(speak);
     const inspect = element("button", "message-inspect", `Turn ${String(entry.turn).padStart(2, "0")}`);
     inspect.append(icon("arrow-up-right"));
@@ -315,10 +367,14 @@ function renderInspector(entry) {
       statePair("LLM time", `${Number(response.llm_seconds || 0).toFixed(2)} s`),
       statePair("Decision source", response.decision_source),
       statePair("Processing", `${(entry.duration_ms / 1000).toFixed(2)} s`));
+    if (response.sales_scenario) $("#runtime-trace").append(statePair("Sales scenario", response.sales_scenario));
     if (entry.voice) $("#runtime-trace").append(
       statePair("ASR confidence", percent(entry.voice.transcript.confidence, 1)),
       statePair("ASR time", `${entry.voice.transcript.asr_seconds.toFixed(2)} s`),
       statePair("Audio duration", `${entry.voice.transcript.audio_seconds.toFixed(1)} s`));
+    const numberNormalizer = entry.voice?.transcript.number_normalizer;
+    if (numberNormalizer) $("#runtime-trace").append(statePair("Spoken numbers",
+      numberNormalizer === "python_fallback" ? "Python fallback" : "text2num", true));
     if (entry.voice?.reviewed) $("#runtime-trace").append(statePair("Transcript", entry.voice.corrected ? "User corrected" : "User confirmed"));
     if (entry.voice?.corrected) $("#runtime-trace").append(statePair("ASR original", entry.voice.transcript.normalized_text, true));
     if (entry.voice) {
@@ -434,33 +490,43 @@ let playbackVersion = 0;
 function stopPlayback() {
   playbackVersion += 1;
   playbackRequest?.abort(); playbackRequest = null;
-  if (playback) { playback.pause(); playback.removeAttribute("src"); playback.load(); playback = null; }
+  if (playback) {
+    playback.onended = null; playback.onerror = null;
+    playback.pause(); playback.removeAttribute("src"); playback.load(); playback = null;
+  }
   if (playbackURL) URL.revokeObjectURL(playbackURL);
   playbackURL = null;
   $("#stop-playback").hidden = true;
+  state.playbackPhase = null; state.playbackTurn = null; controls();
 }
 async function playResponse(entry) {
   if (state.recording || !state.status?.voice.tts_available) return;
   stopPlayback();
   const version = playbackVersion, sessionId = state.session.id;
-  playbackRequest = new AbortController();
+  const controller = new AbortController();
+  playbackRequest = controller;
+  state.playbackPhase = "preparing"; state.playbackTurn = entry.turn; controls();
   $("#stop-playback").hidden = false;
-  const timeout = setTimeout(() => playbackRequest?.abort(), 65000);
+  let timedOut = false;
+  const timeout = setTimeout(() => {timedOut = true; controller.abort();}, 65000);
   try {
-    const response = await fetch(`/api/sessions/${sessionId}/speech`, {method: "POST",
-      headers: {"Content-Type": "application/json"}, body: JSON.stringify({turn: entry.turn}), signal: playbackRequest.signal});
-    if (!response.ok) throw new Error((await response.json()).error);
+    const response = await speechRequest(`/api/sessions/${sessionId}/speech`, {method: "POST",
+      headers: {"Content-Type": "application/json"}, body: JSON.stringify({turn: entry.turn}), signal: controller.signal});
     const blob = await response.blob();
     if (version !== playbackVersion || state.session.id !== sessionId || state.recording) return;
     playbackURL = URL.createObjectURL(blob);
     playback = new Audio(playbackURL);
-    playback.onended = stopPlayback;
-    playback.onerror = () => {stopPlayback(); toast("Audio playback failed. The text response is still available.");};
+    playback.onended = () => {if (version === playbackVersion) stopPlayback();};
+    playback.onerror = () => {
+      if (version === playbackVersion) {stopPlayback(); toast("Audio playback failed. The text response is still available.");}
+    };
     await playback.play();
+    if (version === playbackVersion) {state.playbackPhase = "playing"; controls();}
   } catch (error) {
     if (version === playbackVersion) {
       stopPlayback();
-      if (error.name !== "AbortError") showError(error.name === "NotAllowedError" ? "Playback was blocked by the browser. Use the response speaker button." : errorMessage(error));
+      if (timedOut) showError("Speech output timed out. Use the response speaker button to retry.");
+      else if (error.name !== "AbortError") showError(error.name === "NotAllowedError" ? "Playback was blocked by the browser. Use the response speaker button." : errorMessage(error));
     }
   } finally { clearTimeout(timeout); }
 }
@@ -519,11 +585,16 @@ async function sendAudio(blob, retry = null) {
   stopPlayback(); hideError(); $("#voice-feedback").hidden = true;
   state.pending = retry || {audio: blob, request_id: crypto.randomUUID(), timestamp: new Date().toISOString(), review: $("#review-transcript").checked};
   state.busy = true; controls(); renderMessages();
+  const started = Date.now();
+  let waiting = false;
+  const timer = setInterval(() => {
+    const label = $("#pending-label");
+    if (label) label.textContent = `${waiting ? "Speech service busy; retrying" : state.pending?.review ? "Transcribing for review" : "Processing voice and response"}... ${Math.floor((Date.now() - started) / 1000)}s`;
+  }, 1000);
   try {
-    const response = await fetch(`/api/sessions/${state.session.id}/audio${state.pending.review ? "?review=1" : ""}`, {method: "POST", body: blob,
-      headers: {"Content-Type": "audio/wav", "X-Request-ID": state.pending.request_id}, signal: AbortSignal.timeout(90000)});
+    const response = await speechRequest(`/api/sessions/${state.session.id}/audio${state.pending.review ? "?review=1" : ""}`, {method: "POST", body: blob,
+      headers: {"Content-Type": "audio/wav", "X-Request-ID": state.pending.request_id}, signal: AbortSignal.timeout(90000)}, (value) => {waiting = value;});
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error);
     state.pending = null; state.failed = null;
     if (result.review && result.transcript) {
       state.voiceDraft = result;
@@ -542,7 +613,7 @@ async function sendAudio(blob, retry = null) {
     renderMessages();
   } catch (error) {
     state.failed = state.pending; state.pending = null; renderMessages(); showError(errorMessage(error), true);
-  } finally {state.busy = false; controls();}
+  } finally {clearInterval(timer); state.busy = false; controls();}
 }
 
 function setPanel(panel) {
@@ -746,7 +817,8 @@ $("#results-pipeline").onchange = loadResults;
 $("#record").onclick = () => state.recording ? finishRecording() : startRecording();
 $("#cancel-recording").onclick = () => finishRecording(true);
 $("#stop-playback").onclick = stopPlayback;
-$("#auto-speak").onchange = () => {if (!$("#auto-speak").checked) stopPlayback();};
+$("#auto-speak").onchange = () => {voicePreferences(true); if (!$("#auto-speak").checked) stopPlayback();};
+$("#review-transcript").onchange = () => voicePreferences(true);
 $("#upload-audio").onclick = () => $("#audio-file").click();
 $("#audio-file").onchange = () => {
   const file = $("#audio-file").files[0]; $("#audio-file").value = "";
@@ -756,6 +828,7 @@ document.addEventListener("visibilitychange", () => {if (document.hidden && stat
 window.addEventListener("pagehide", () => {stopPlayback(); if (recorder) void recorder.stop(true); clearInterval(recordTimer);});
 
 async function initialize() {
+  voicePreferences();
   icons(); updateSettings();
   await refreshStatus();
   const saved = sessionStorage.getItem("insurance-demo-session");

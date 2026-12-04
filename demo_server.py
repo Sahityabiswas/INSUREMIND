@@ -35,9 +35,10 @@ MAX_AUDIO_BYTES = 16000 * 2 * 30 + 4096
 
 
 class APIError(Exception):
-    def __init__(self, status, message):
+    def __init__(self, status, message, *, code=None):
         super().__init__(message)
         self.status = status
+        self.code = code
 
 
 def now():
@@ -80,6 +81,7 @@ class SessionStore:
         self.sessions = {}
         self.lock = threading.Lock()
         self.speech_lock = threading.Lock()
+        self.tts_lock = threading.Lock()
         self.asr = None
 
     def create(self, data):
@@ -185,7 +187,7 @@ class SessionStore:
             if record.settings["pipeline"] != "voice":
                 raise APIError(409, "Select the voice-trained pipeline and apply the profile first.")
             if not self.speech_lock.acquire(blocking=False):
-                raise APIError(503, "Local speech processing is busy. Please retry.")
+                raise APIError(503, "Speech recognition is busy. Please retry.", code="recognition_busy")
             try:
                 config, _, _, _ = voice_artifacts()
                 folder = ROOT / ".runtime/speech"
@@ -217,6 +219,9 @@ class SessionStore:
                                                "acoustic_emotion": result.get("acoustic_emotion"),
                                                "spoken_text": result["spoken_text"]})
                 result["entry"] = entry
+                if not result["accepted"] and result.get("transcript"):
+                    # Keep an unclear transcript editable without advancing the insurance agent.
+                    result.update(review=True, review_reason="low_confidence", request_id=request_id)
                 self.remember(record, request_id, fingerprint, result)
                 return result
             except (SpeechError, ImportError) as exc:
@@ -232,8 +237,8 @@ class SessionStore:
                 raise APIError(400, "Choose an existing response turn.")
             response = record.history[turn - 1]["response"]
             text = response["text"] if response["validation"]["ok"] else "I cannot verify that response. Please use the text interface for clarification."
-        if not self.speech_lock.acquire(blocking=False):
-            raise APIError(503, "Local speech processing is busy. Please retry playback.")
+        if not self.tts_lock.acquire(blocking=False):
+            raise APIError(503, "Speech synthesis is busy. Please retry playback.", code="synthesis_busy")
         try:
             config, _, _, _ = voice_artifacts()
             folder = ROOT / ".runtime/speech"
@@ -245,18 +250,18 @@ class SessionStore:
         except (SpeechError, OSError) as exc:
             raise APIError(503, f"Speech output unavailable: {exc}") from exc
         finally:
-            self.speech_lock.release()
+            self.tts_lock.release()
 
 
 def runtime_status():
     config, output, checkpoint, nlp_path = voice_artifacts()
     checkpoints = {backend: voice_artifacts(backend=backend)[2].relative_to(ROOT).as_posix() for backend in ("nb", "transformer")}
     asr_ready = (ROOT / config["asr"]["model_path"] / "am/final.mdl").is_file()
-    dependencies = all(importlib.util.find_spec(name) is not None for name in ("vosk", "text_to_num"))
+    recognizer_available = importlib.util.find_spec("vosk") is not None
     return {"ppo_ready": (ROOT / "results/checkpoints/ppo.npz").is_file(),
             "understanding": understanding_status(),
             "voice": {"ppo_ready": checkpoint.is_file(), "nlp_ready": nlp_path.is_file(),
-                      "asr_ready": asr_ready and dependencies, "tts_available": os.name == "nt",
+                      "asr_ready": asr_ready and recognizer_available, "tts_available": os.name == "nt",
                       "checkpoint": checkpoint.relative_to(ROOT).as_posix(),
                       "checkpoints": checkpoints,
                       "results_dir": output.relative_to(ROOT).as_posix(),
@@ -460,8 +465,11 @@ class DemoHandler(BaseHTTPRequestHandler):
                         self.rfile.read(length)
                 except (OSError, ValueError):
                     pass
-            self.send_content(error.status, {"error": str(error)})
-        except (BrokenPipeError, ConnectionResetError):
+            payload = {"error": str(error)}
+            if error.code:
+                payload["code"] = error.code
+            self.send_content(error.status, payload)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
         except Exception as error:
             print(f"Demo request failed: {type(error).__name__}: {error}", flush=True)

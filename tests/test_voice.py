@@ -125,8 +125,50 @@ def test_prepared_turn_owner_stale_and_invalid_action():
 @pytest.mark.parametrize("text,expected", [("around two hundred fifty thousand", "around 250000"),
     ("I am thirty five", "I am 35"), ("please stop", "please stop")])
 def test_spoken_numbers(text, expected):
-    pytest.importorskip("text_to_num")
     assert normalize_spoken_text(text) == expected
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("around two hundred and fifty thousand", "around 250000"),
+    ("I am thirty-five, and I need five lakh of coverage.", "I am 35, and I need 5 lakh of coverage."),
+    ("two lakh fifty thousand", "2.5 lakh"),
+    ("one crore and twenty-five lakh", "1.25 crore"),
+    ("around two point oh five lakh", "around 2.05 lakh"),
+    ("point five lakh", "0.5 lakh"),
+    ("zero point five crore", "0.5 crore"),
+    ("one and a half lakh", "one and a half lakh"),
+    ("negative five lakh", "negative five lakh"),
+    ("two thousand three thousand", "two thousand three thousand"),
+    ("one and two", "one and two"),
+    ("one question at a time", "one question at a time"),
+    ("250000 per year", "250000 per year"),
+])
+def test_python_spoken_numbers(text, expected, monkeypatch):
+    monkeypatch.setattr("src.speech._native_number_normalizer", lambda: None)
+    assert normalize_spoken_text(text) == expected
+
+
+def test_blocked_number_extension_uses_cached_fallback(monkeypatch):
+    import builtins
+    from src.speech import _native_number_normalizer
+
+    original_import = builtins.__import__
+    attempts = []
+
+    def import_with_block(name, *args, **kwargs):
+        if name == "text_to_num":
+            attempts.append(name)
+            raise ImportError("An Application Control policy has blocked this file")
+        return original_import(name, *args, **kwargs)
+
+    _native_number_normalizer.cache_clear()
+    monkeypatch.setattr(builtins, "__import__", import_with_block)
+    try:
+        assert normalize_spoken_text("around two hundred fifty thousand") == "around 250000"
+        assert normalize_spoken_text("please stop") == "please stop"
+        assert attempts == ["text_to_num"]
+    finally:
+        _native_number_normalizer.cache_clear()
 
 
 def test_edit_metrics_use_word_weighted_denominator():
@@ -203,6 +245,7 @@ def test_native_batch_synthesis_and_actual_recognition(tmp_path):
     asr = VoskASR()
     first, second = [asr.transcribe(job["output"]) for job in jobs]
     assert "insurance" in first.text and first.audio_seconds > 0
+    assert first.number_normalizer in {"text2num", "python_fallback"}
     assert stop_requested(second.normalized_text)
     assert first.model != "test-stub"
 

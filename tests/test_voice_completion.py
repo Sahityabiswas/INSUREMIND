@@ -53,6 +53,42 @@ def test_unresolved_objection_overrides_interest():
     assert result["action"] != "ASK_FOR_COMMITMENT"
 
 
+@pytest.mark.parametrize("buyer,scenario", [
+    ("I need to think about it", "take_time"),
+    ("I'm too busy right now", "buyer_busy"),
+    ("I want to proceed but need to discuss with my family", "family_discussion"),
+])
+def test_sales_pause_uses_deterministic_reply_and_keeps_session_open(buyer, scenario):
+    session = ConversationSession("ppo", "ollama", age=35, predictor=neutral)
+    result = session.reply(buyer)
+    assert result["sales_scenario"] == scenario
+    assert result["action"] == "FOLLOW_UP" and result["generation_route"] == "deterministic_task"
+    assert not result["llm_attempted"] and not result["closed"]
+    assert result["facts"] == [] and result["validation"]["ok"]
+    stop = session.reply("Please stop, I need more time to think about it.")
+    assert stop["action"] == "RESPECT_REJECTION" and stop["closed"]
+
+
+def test_live_objection_wording_checks_facts_and_varies_on_repeat():
+    class Client:
+        def complete(self, system, payload):
+            assert "wording_example" in system
+            assert "premium band" in payload["wording_example"]
+            return {"strategy": payload["strategy"], "text": "This policy costs 900 rupees."}
+
+    generator = ResponseGenerator("hybrid", Client(), sales_phrases=True)
+    state = {"objection": "PRICE_TOO_HIGH"}
+    first = generator.generate("HANDLE_OBJECTION", state)
+    repeated = generator.generate("HANDLE_OBJECTION", state, [first["text"]])
+    assert first["sales_scenario"] == repeated["sales_scenario"] == "price_too_high"
+    assert first["generation_route"] == "llm_fallback"
+    assert first["llm_rejection_reasons"] == ["unsupported_claim"]
+    assert repeated["fallback_rephrased"] and repeated["text"] != first["text"]
+    assert first["validation"]["ok"] and repeated["validation"]["ok"]
+    baseline = ResponseGenerator().generate("HANDLE_OBJECTION", state)
+    assert "sales_scenario" not in baseline and baseline["text"] != first["text"]
+
+
 def test_observable_dialogue_does_not_change_hidden_transition_rules():
     old, new = CustomerSim(12), CustomerSim(12, observable_dialogue=True)
     profile = {"personality": "READY_TO_BUY", "primary_need": "FAMILY_HEALTH", "age": 35,

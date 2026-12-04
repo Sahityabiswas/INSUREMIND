@@ -61,6 +61,8 @@ ends the conversation. Acoustic failures are visible but do not discard usable r
 
 The browser submits accepted speech directly and speaks the checked answer by default. **Review speech**
 is an optional control for preview/correction; preview does not advance memory or PPO. When the user
+submits speech with recognized words below the confidence threshold, the browser also opens this
+preview automatically. Silence stays a retry rather than an empty review. When the user
 corrects and confirms it, the original ASR transcript and the same acoustic estimate stay attached to the
 turn. The main inspector shows **Vocal emotion** from the waveform for voice turns, or an explicit
 uncertain/unavailable/skipped status. It never substitutes text emotion for missing audio analysis.

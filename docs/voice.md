@@ -38,7 +38,7 @@ clarification instead. If synthesis fails, the text response remains available w
 | Component | Current implementation | Trained by this workflow? |
 | --- | --- | --- |
 | Speech recognition | Vosk `vosk-model-small-en-us-0.15` | No; pretrained weights |
-| Spoken numbers | `text2num`, preserving the original transcript | No |
+| Spoken numbers | `text2num` with a pure-Python fallback for common English amounts | No |
 | Intent and objections | Fine-tuned MiniLM, softmax intent + sigmoid multi-label objections | Yes, `train_understanding.py` |
 | Text emotion | RoBERTa GoEmotions with heuristic eight-category mapping | Mapping evaluated, encoder not fine-tuned |
 | Acoustic emotion | wav2vec2 SUPERB ER on actual waveform, four original labels | Pretrained only; no human-domain validation |
@@ -59,8 +59,9 @@ Sources: [official Vosk models](https://alphacephei.com/vosk/models),
 
 ## Setup
 
+Run these commands from the repository root.
+
 ```powershell
-Set-Location 'D:\insurence seller\insurance_sales_agent'
 & '..\term_project\Scripts\python.exe' -m pip install -r requirements-voice.txt
 & '..\term_project\Scripts\python.exe' -m pip install -r requirements-understanding.txt
 & '..\term_project\Scripts\python.exe' setup_voice.py --download-model
@@ -74,6 +75,13 @@ The hash is locally recorded provenance, not verification against a publisher-si
 Windows must have an English desktop speech voice installed. `configs/voice_transformer.yaml` selects its name and
 rate. A missing voice is an error, not a silent substitution with another speech engine. Installations on
 other operating systems need another TTS adapter; the text pipeline remains usable without audio packages.
+
+When Windows Application Control blocks the `text2num` extension, the voice pipeline automatically
+uses the Python converter. It handles cardinal phrases such as “two hundred fifty thousand,”
+hyphenated ages, decimals and lakh or crore amounts. Unrecognized phrases stay verbatim for review.
+The original words remain in the transcript's `text` field, and `normalized_text` is what the agent receives.
+The optional `number_normalizer` field identifies `text2num` or `python_fallback` and appears under
+**Spoken numbers** in the browser's runtime trace. The fallback runs under the existing Windows policy.
 
 ## Training Workflow
 
@@ -176,6 +184,9 @@ pipeline, buyer profile, policy or generator starts a new session after confirma
   the existing `VoiceSession` and local Vosk. No browser cloud ASR is used.
 - The WAV upload control accepts the same format, at most 30 seconds. Malformed uploads are rejected
   before ASR or conversation state changes. Low-confidence/silent input does not advance a turn.
+  When recognized words have low confidence, the browser opens a correction preview even if **Review
+  speech** is off. Confirming or correcting it is explicit; silence has no editable transcript and asks
+  for another recording. Recognized stop requests still bypass the confidence gate.
 - Typed and spoken inputs share the same session memory. Successful voice turns record the original
   and normalized transcript, ASR confidence, acoustic estimates and timings. Corrections keep the original
   transcript and waveform estimate. A recognized stop closes the conversation once the turn is submitted.
@@ -184,6 +195,9 @@ pipeline, buyer profile, policy or generator starts a new session after confirma
   playback. `/speech` synthesizes only an existing checked response through Windows SAPI; the caller
   cannot submit arbitrary synthesis text. Playback failures leave the text intact and expose a retry
   through the speaker button. Browser autoplay restrictions can require that extra click.
+  The status shows audio preparation and playback separately. The active response button cancels
+  preparation or stops playback; cancellation also stops queued client retries. Cancelling a request
+  does not forcibly terminate synthesis already running on the server, but its late result is ignored.
 - Voice turns show waveform **Vocal emotion** prominently, including uncertain, unavailable and
   skipped-stop states. Four-label scores are expandable; **Transcript emotion** remains separate.
   **Spoken intent** uses recognized words, not vocal tone. No text estimate is relabeled as vocal emotion.
@@ -191,13 +205,34 @@ pipeline, buyer profile, policy or generator starts a new session after confirma
   removed after each API call. Session transcripts remain in memory until expiry/restart; exporting
   JSON is an explicit action. Raw audio is not retained or automatically used for training.
 - Request IDs and input fingerprints prevent a retried upload from creating a second buyer turn.
-  Per-session locks and a bounded speech worker reject overlapping work with an explicit busy error.
+  Recognition and synthesis have separate locks: preparing reply audio does not monopolize ASR.
+  Work of the same type is still bounded, and conversation state is protected by per-session locks.
+- Only **Review speech** and **Spoken replies** booleans are saved in browser local storage. Invalid or
+  unavailable storage leaves the page defaults intact. No transcript or raw recording is saved there.
 - The Results view separates transformer language, text-policy and voice-policy experiments, shows saved provenance, seed spread, ASR
   word errors, violations and missed stops, and does not imply a real-world conversion rate.
 
 `tests/test_ui_voice.py` covers the shared API contract and failure paths; `tests/demo_browser.cjs`
-checks desktop/mobile layouts and synthetic browser capture with muted playback. Neither is evidence
+checks desktop/mobile layouts and synthetic browser capture with muted playback. It also runs
+`tests/voice_reliability_browser.cjs` in an isolated context to exercise deliberately injected busy
+responses, cancellation, correction and saved preferences. Neither is evidence
 that a real person's microphone, accent or room acoustics has passed validation.
+
+### Browser Recovery Contract
+
+`POST /api/sessions/{id}/audio` can return HTTP 200 with `accepted: false`, `entry: null`,
+`review: true`, `review_reason: "low_confidence"`, and the original `request_id`, transcript and
+acoustic estimate. This is a preview, not a completed turn. Submit the corrected text to `/messages`
+with that ID as `transcript_request_id`; the session keeps the original waveform estimate. Silence
+returns no transcript and does not create a review draft.
+
+Temporary HTTP 503 errors carry `code: "recognition_busy"` or `code: "synthesis_busy"`. The browser
+retries only these codes, at most five total attempts, with waits of 0.5, 1, 2 and 2 seconds. Upload
+bodies and request IDs are unchanged. Retries share the original 90-second upload or 65-second
+synthesis timeout; they do not reset it. Model failures, validation errors and per-session conflicts
+are not retried automatically. Once automatic retries are exhausted, the explicit retry control
+remains available. An interrupted client may leave the original server work running; cached request
+results prevent an identical successful upload from being applied twice.
 
 Suggested first sequence: "I need health insurance for my family", "around two hundred fifty thousand",
 "what will be my payment", and "please stop". Speech recognition may make errors; inspect the displayed
