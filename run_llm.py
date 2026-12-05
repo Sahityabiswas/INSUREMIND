@@ -1,4 +1,4 @@
-"""Start the local model server and launch chat using project-local model storage."""
+"""Launch chat with a local model or the configured hosted API."""
 import argparse
 import json
 import os
@@ -17,15 +17,7 @@ def server_models():
         return {model["name"] for model in json.load(response).get("models", [])}
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--model", default="llama3.2:3b")
-    parser.add_argument("--age", type=int, default=35)
-    parser.add_argument("--budget", choices=["low", "mid", "high", "unknown"], default="mid")
-    parser.add_argument("--debug", action="store_true")
-    parser.add_argument("--voice", action="store_true", help="Launch the trained core voice client instead of text chat")
-    parser.add_argument("--generator", choices=["ollama", "hybrid"], help="Voice defaults to hybrid; text defaults to ollama")
-    args = parser.parse_args()
+def prepare_ollama(args, parser):
     local_exe = ROOT / ".runtime" / "ollama" / "ollama.exe"
     executable = str(local_exe) if local_exe.is_file() else shutil.which("ollama")
     if not executable:
@@ -60,7 +52,20 @@ def main():
             parser.error(f"Ollama did not start. See {log_path}.")
     if args.model not in available:
         parser.error(f"Model is missing. In PowerShell run: & '{executable}' pull '{args.model}'")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--model", default="llama3.2:3b", help="Model for the local Ollama server")
+    parser.add_argument("--age", type=int, default=35)
+    parser.add_argument("--budget", choices=["low", "mid", "high", "unknown"], default="mid")
+    parser.add_argument("--debug", action="store_true")
+    parser.add_argument("--voice", action="store_true", help="Launch the trained core voice client instead of text chat")
+    parser.add_argument("--generator", choices=["ollama", "hybrid", "hosted"], help="Voice defaults to hybrid; text defaults to ollama")
+    args = parser.parse_args()
     provider = args.generator or ("hybrid" if args.voice else "ollama")
+    if provider != "hosted":
+        prepare_ollama(args, parser)
     command = [sys.executable, str(ROOT / ("voice.py" if args.voice else "chat.py")), "--generator", provider,
                "--age", str(args.age), "--budget", args.budget]
     if args.debug:

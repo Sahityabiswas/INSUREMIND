@@ -151,7 +151,7 @@ def test_compact_profile_and_server_timings(monkeypatch):
     from src import generation
     bodies = []
     def open_request(request, timeout):
-        assert timeout == 20
+        assert timeout == 65
         bodies.append(json.loads(request.data))
         return io.StringIO(json.dumps({"done_reason": "stop", "load_duration": 123,
             "eval_count": 8, "message": {"content": '{"strategy":"OBJECTION_HANDLING","text":"Let us review the exclusions."}'}}))
@@ -164,6 +164,24 @@ def test_compact_profile_and_server_timings(monkeypatch):
     assert bodies[0]["options"]["num_predict"] == 96
     assert bodies[0]["options"]["num_ctx"] == 1536
     assert client.last_metrics == {"load_duration": 123, "eval_count": 8}
+
+
+def test_live_ollama_requests_only_wording_and_can_preload(monkeypatch):
+    from src import generation
+    bodies = []
+
+    def open_request(request, timeout):
+        bodies.append(json.loads(request.data))
+        return io.StringIO(json.dumps({"done_reason": "stop", "message": {"content": '{"text":"How much cover would you like?"}'}}))
+
+    monkeypatch.setattr(generation, "urlopen", open_request)
+    client = OllamaClient("local-model", profile="voice")
+    client.prepare()
+    result = client.complete("adviser", {"strategy": "NEED_DISCOVERY", "phrasing_only": True, "customer_text": "I need cover"})
+    assert bodies[0]["messages"] == []
+    assert bodies[0]["options"]["num_ctx"] == bodies[1]["options"]["num_ctx"]
+    assert bodies[1]["format"]["required"] == ["text"]
+    assert result == {"text": "How much cover would you like?", "strategy": "NEED_DISCOVERY"}
 
 
 def test_microphone_endpoint_closes_stream_early(tmp_path, monkeypatch):

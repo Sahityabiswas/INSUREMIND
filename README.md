@@ -130,10 +130,10 @@ Launch spoken conversation with the already installed local Llama model:
 & '..\term_project\Scripts\python.exe' run_llm.py --voice --age 35 --debug
 ```
 
-The launcher defaults to hybrid generation for voice: discovery, money clarification and payment
-limitations use deterministic replies; other eligible wording may use Llama. These planned templates
-are not LLM failures. `--generator ollama` requests full LLM wording and can be slower. The voice LLM
-socket timeout defaults to 20 seconds, not a guaranteed total-turn deadline; failure is labelled.
+Hybrid is the default voice mode. Llama words ordinary discovery, comparisons, and answers to buyer
+questions. Payment limits, explicit stops and pauses, guided intake, and unclassified amounts use checked
+templates. `--generator ollama` also lets Llama word the amount question under the quote guard.
+The default Hybrid socket budget is 65 seconds. The inspector shows planned replies and model failures separately.
 
 Press Enter before each bounded microphone recording. Vosk endpoint detection can stop it early;
 `--fixed-window` on `voice.py` disables this. `/quit` or Ctrl+C stops. The microphone is closed
@@ -152,7 +152,7 @@ buyer performance. Setup, architecture, training details and limitations: [Voice
 Open [the local demo](http://127.0.0.1:8765). The server binds to the local machine only.
 Use `--port 8767` if the default port is occupied. Install the understanding and voice requirements above on a new machine.
 
-The UI includes buyer presets, separate text/voice-trained pipelines, PPO/rule policies, hybrid/LLM/template
+The UI includes buyer presets, separate text/voice-trained pipelines, PPO/rule policies, local/hosted/template
 generation, microphone or WAV input, checked-response playback, and a turn-by-turn decision inspector.
 The inspector records generation route, LLM timing, classifier source, all objections, mapped text emotion,
 independent vocal-emotion scores, exact entities, ASR transcript confidence and shared buyer memory.
@@ -177,11 +177,48 @@ guided intake: need, age, coverage, existing policy and budget band, then review
 The summary is not an issued policy, price quote, payment or completed sale.
 
 The server starts the project-local Ollama executable if needed. Hardware detection can take over a
-minute; model status updates automatically. `--no-start-ollama` leaves Ollama untouched. Local LLM
+minute. On a CPU-only host, use `python demo_server.py --ollama-cpu` to skip GPU discovery when launching
+that executable. Model status updates automatically. `--no-start-ollama` leaves Ollama untouched. Local LLM
 defaults to `llama3.2:3b`, configurable with `INSURANCE_LLM_MODEL`. Template mode needs no LLM.
 Sessions stay in server memory for up to an hour of inactivity and are lost when the server restarts.
 Keep this research demo on localhost; it does not provide production authentication or policy issuance.
 Lucide 1.8.0 is vendored under `web/vendor/` with its license, so the UI needs no CDN or build step.
+
+### Hosted API replies
+
+Run these commands in PowerShell 7 in the project directory, then open [the hosted-mode demo](http://127.0.0.1:8777)
+and select **Hosted API** under **Response engine**. Apply the profile before sending a message.
+
+```powershell
+$env:OPENAI_API_KEY = Read-Host "OpenAI API key" -MaskInput
+& '..\term_project\Scripts\python.exe' demo_server.py --port 8777 --no-start-ollama
+```
+
+The backend reads the key from its environment. The browser and GitHub Pages pairing form only use
+INSUREMIND's connection details. Hosted mode sends the latest buyer text, limited dialogue history and
+relevant demo policy facts to the configured API. Voice capture, recognition and playback remain local.
+The policy chooses the action and validates the returned wording. Payment limits, pauses and stop
+requests use fixed replies. The inspector shows **Hosted LLM** on success and the reason for a fallback
+on failure.
+
+The OpenAI default is [`gpt-5.4-mini`](https://developers.openai.com/api/docs/models/gpt-5.4-mini).
+Set `INSURANCE_HOSTED_MODEL` to change the model or `INSURANCE_HOSTED_TIMEOUT` to change the
+20-second request timeout. An alternative HTTPS Chat Completions endpoint needs
+`INSURANCE_HOSTED_URL`, `INSURANCE_HOSTED_MODEL`, and its own `INSURANCE_HOSTED_API_KEY`. It must support
+strict JSON-schema responses. Restart the server after changing these environment variables.
+Both command-line clients support `--generator hosted`, as does `run_llm.py`.
+
+For [Ollama Cloud](https://docs.ollama.com/cloud), select the same **Hosted API** engine and start the
+server with these settings instead. This uses Ollama's hosted `gemma4` and checks its wording locally.
+
+```powershell
+$env:INSURANCE_HOSTED_PROVIDER = "ollama-cloud"
+$env:OLLAMA_API_KEY = Read-Host "Ollama Cloud API key" -MaskInput
+& '..\term_project\Scripts\python.exe' demo_server.py --port 8777 --no-start-ollama
+```
+
+The Ollama key is sent to `https://ollama.com/api/chat`. The configured model can be changed with
+`INSURANCE_HOSTED_MODEL`. Clear `INSURANCE_HOSTED_URL` when switching from a custom endpoint.
 
 ### Mobile testing
 
@@ -190,6 +227,8 @@ The [GitHub Pages interface](https://sahityabiswas.github.io/INSUREMIND/) connec
 or paste the whole link into the access key field on the Pages form.
 The gateway accepts API calls from the Pages origin with the access key. The access key stays in the browser
 tab's session storage. The tunnel, gateway, and local demo must be running while you test.
+For the Ollama Cloud example above, run the gateway with `--backend-port 8777` and select **Hosted API**
+after pairing. The pairing form uses the mobile access key. Provider keys are read from the backend environment.
 
 ### Sales wording in text and voice
 

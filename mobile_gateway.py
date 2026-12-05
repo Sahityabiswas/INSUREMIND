@@ -97,7 +97,9 @@ class MobileHandler(BaseHTTPRequestHandler):
             for name in ("Content-Type", "X-Request-ID"):
                 if self.headers.get(name):
                     headers[name] = self.headers[name]
-        upstream = HTTPConnection("127.0.0.1", self.server.backend_port, timeout=95)
+        route = urlsplit(self.path).path
+        timeout = 245 if route == "/api/sessions" else {"messages": 125, "audio": 185}.get(route.rsplit("/", 1)[-1], 95)
+        upstream = HTTPConnection("127.0.0.1", self.server.backend_port, timeout=timeout)
         try:
             upstream.request(self.command, self.path, body=body, headers=headers)
             response = upstream.getresponse()

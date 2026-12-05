@@ -44,8 +44,11 @@ async function main() {
     await page.waitForFunction(() => document.querySelector("#turn-count").textContent === "0 turns" && !document.querySelector("#message").disabled);
   }
   async function apply() {
-    await page.locator("#apply-profile").click();
-    if (await page.locator("#reset-dialog").isVisible()) await page.locator("#confirm-reset").click();
+    const button = page.locator("#apply-profile");
+    if (await button.isEnabled()) {
+      await button.click();
+      if (await page.locator("#reset-dialog").isVisible()) await page.locator("#confirm-reset").click();
+    }
     await page.waitForFunction(() => !document.querySelector("#message").disabled);
   }
   function nextSpeech(timeout) {
@@ -63,13 +66,24 @@ async function main() {
 
   try {
     await page.goto(url);
-    await page.waitForFunction(() => !document.querySelector("#message").disabled, null, {timeout: 125000});
+    await page.waitForFunction(() => !document.querySelector("#message").disabled, null, {timeout: 245000});
     assert(await page.locator("svg.lucide").count() > 15, "Icon assets must render");
     assert(!(await page.locator("#review-transcript").isChecked()), "Voice must answer directly by default");
     assert(await page.locator("#auto-speak").isChecked(), "Voice replies must be spoken by default");
     await screenshot("ui-desktop.png");
     console.log("PASS initial desktop UI and local assets");
 
+    await page.locator("[data-generator='hosted']").click();
+    assert(/Hosted API|Ollama Cloud/.test(await page.locator("#model-status").textContent()));
+    if (process.env.DEMO_HOSTED_TEST === "1") {
+      await apply();
+      const hosted = await send("I need health insurance for my family.", 60000);
+      assert.strictEqual(hosted.response.source, "hosted");
+      assert.strictEqual(hosted.response.generation_reason, "hosted_model_reply");
+      assert((await page.locator(".message-source").allTextContents()).includes("Hosted LLM"));
+      assert((await page.locator("#runtime-trace").textContent()).includes("Hosted Model Reply"));
+      await reset();
+    }
     await page.locator("[data-generator='template']").click();
     await apply();
     const first = await send("I need health insurance for my family.", 60000);
@@ -119,6 +133,8 @@ async function main() {
     assert.strictEqual(await page.locator("#budget").inputValue(), "mid");
     await page.locator("[data-scenario='family']").click();
     await page.waitForFunction(() => document.querySelector("#message").value === "I need health insurance for my family.");
+    await page.locator("[data-generator='template']").click();
+    await apply();
     await send('I need family health insurance. <img src=x onerror="window.__xss=1">');
     assert.strictEqual(await page.evaluate(() => window.__xss), undefined);
     assert.strictEqual(await page.locator(".message-text img").count(), 0);
@@ -169,17 +185,18 @@ async function main() {
     await reset();
     await page.locator("[data-generator='hybrid']").click();
     await apply();
-    const routed = await send("I need health insurance for my family.");
-    assert.strictEqual(routed.response.generation_route, "deterministic_task");
-    assert((await page.locator(".message-source").allTextContents()).includes("Deterministic reply"));
-    assert(!(await page.locator(".message-source").allTextContents()).includes("Template fallback"));
     const amount = await send("around 250000");
     assert.strictEqual(amount.response.decision_reason, "ambiguous_amount");
+    assert.strictEqual(amount.response.generation_route, "deterministic_task");
+    assert((await page.locator(".message-source").allTextContents()).includes("Deterministic reply"));
+    assert(!(await page.locator(".message-source").allTextContents()).includes("Template fallback"));
     const payment = await send("what will be my payment");
     assert.strictEqual(payment.response.decision_reason, "no_verified_premium_quote");
     assert(!payment.response.llm_attempted);
     assert((await page.locator("#runtime-trace").textContent()).includes("Deterministic Task"));
     await reset();
+    await page.locator("[data-generator='template']").click();
+    await apply();
 
     for (const text of ["i am looking for cavalier saudis are my family", "i am looking for health insurance in my family",
       "yes i am happy to share of my information ask 1 by 1"]) {
@@ -227,9 +244,9 @@ async function main() {
 
       await page.locator("#record").click();
       await page.waitForFunction(() => document.querySelector("#recording-status").textContent.startsWith("Recording 4"));
-      const capturedPromise = page.waitForResponse((response) => response.url().endsWith("/audio"), {timeout: 90000});
-      // Automatic speech follows both audio processing (90 s) and synthesis (65 s).
-      const automaticSpeech = nextSpeech(160000);
+      const capturedPromise = page.waitForResponse((response) => response.url().endsWith("/audio"), {timeout: 180000});
+      // Automatic speech follows both audio processing (180 s) and synthesis (65 s).
+      const automaticSpeech = nextSpeech(250000);
       await page.locator("#record").click();
       const captured = await capturedPromise;
       assert.strictEqual(captured.status(), 200);
@@ -370,12 +387,11 @@ async function main() {
 
     if (process.env.DEMO_LLM_TEST === "1") {
       await reset();
-      await page.locator("[data-generator='ollama']").click();
+      await page.locator("[data-generator='hybrid']").click();
       await apply();
       const generated = await send("I need health insurance for my family.", 145000);
       assert.strictEqual(generated.response.llm_error, null);
-      assert(generated.response.source === "ollama" || generated.response.llm_rejected,
-        "The local LLM must generate an accepted response or an explicit guard rejection");
+      assert.strictEqual(generated.response.source, "ollama", "Hybrid discovery should use an accepted local LLM reply");
       await screenshot("ui-live-llm.png");
       console.log(`PASS real LLM request: source=${generated.response.source}, rejected=${generated.response.llm_rejected}, duration=${generated.duration_ms}ms`);
       const amount = await send("around 250000", 145000);

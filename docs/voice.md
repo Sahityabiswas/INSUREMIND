@@ -147,10 +147,13 @@ in a copied config to retrain without overwriting a completed run.
 
 This reuses the existing Ollama installation and model storage. It starts the local server when needed.
 The existing launcher can take time to initialize hardware; it does not pull a new model automatically.
-This now defaults to hybrid wording: deterministic discovery/clarification/payment/exit replies and
-compact local Llama requests for eligible open-ended wording. `--generator ollama` selects full LLM
-wording. The hybrid socket timeout defaults to 20 seconds (`INSURANCE_VOICE_LLM_TIMEOUT`), but model
-loading and processing mean that this is not a strict total-turn deadline. LLM failures remain visible.
+Hybrid uses compact local Llama requests for ordinary discovery and buyer questions. Guided intake,
+ambiguous amounts, payment limits, explicit pauses, and stops use checked replies. `--generator ollama`
+also lets the model word amount clarifications under the quote guard. The browser server preloads the
+installed model in the background. The inspector shows whether it is loaded and why a given reply used
+a template. The Hybrid socket timeout defaults to 65 seconds (`INSURANCE_VOICE_LLM_TIMEOUT`).
+The **Hosted API** engine uses the same reply checks and sends transcribed text to the configured API
+for open-ended wording. Vosk and Windows playback still run locally. See [Hosted API replies](../README.md#hosted-api-replies).
 
 ### Template Wording
 
@@ -228,7 +231,7 @@ returns no transcript and does not create a review draft.
 
 Temporary HTTP 503 errors carry `code: "recognition_busy"` or `code: "synthesis_busy"`. The browser
 retries only these codes, at most five total attempts, with waits of 0.5, 1, 2 and 2 seconds. Upload
-bodies and request IDs are unchanged. Retries share the original 90-second upload or 65-second
+bodies and request IDs are unchanged. Retries share the original 180-second voice processing or 65-second
 synthesis timeout; they do not reset it. Model failures, validation errors and per-session conflicts
 are not retried automatically. Once automatic retries are exhausted, the explicit retry control
 remains available. An interrupted client may leave the original server work running; cached request

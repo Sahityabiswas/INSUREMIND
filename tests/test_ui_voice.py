@@ -38,17 +38,21 @@ class Recognizer:
         return Transcript(self.text, self.text, self.confidence, .1, .01, "test-asr")
 
 
-def test_ui_uses_shared_voice_artifacts_and_hybrid_defaults():
+def test_ui_uses_shared_voice_artifacts_and_hybrid_defaults(monkeypatch):
     store = SessionStore()
     session = store.create({"pipeline": "voice", "policy": "ppo"})
     record = store.get(session["id"])
     assert session["settings"]["generator"] == "hybrid"
-    assert record.engine.generator.client.timeout == 20
+    assert record.engine.generator.client.timeout == 65
+    def reply_from_llm(system, payload):
+        assert payload["phrasing_only"]
+        return {"strategy": payload["strategy"], "text": "I can help with family health cover. How much protection would you like?"}
+    monkeypatch.setattr(record.engine.generator.client, "complete", reply_from_llm)
     _, _, checkpoint, _ = voice_artifacts()
     assert runtime_status()["voice"]["checkpoint"] == checkpoint.relative_to(demo_server.ROOT).as_posix()
     entry = store.reply(session["id"], {"message": "I need health insurance for my family.", "request_id": "text"})
-    assert entry["response"]["generation_route"] == "deterministic_task"
-    assert not entry["response"]["llm_attempted"]
+    assert entry["response"]["generation_route"] == "llm"
+    assert entry["response"]["generation_reason"] == "local_model_reply"
     assert entry["input_mode"] == "text"
 
 
@@ -89,7 +93,7 @@ def test_unusable_audio_does_not_advance_buyer_state(heard):
 def test_unclear_direct_audio_can_be_corrected_without_recognizing_twice():
     store = SessionStore()
     store.asr = Recognizer("I need help in sure ants", .2)
-    session = store.create({"pipeline": "voice", "generator": "hybrid"})
+    session = store.create({"pipeline": "voice", "generator": "template"})
     preview = store.reply_audio(session["id"], wav_bytes(), "unclear-direct")
     assert preview["review"] and preview["review_reason"] == "low_confidence"
     assert preview["request_id"] == "unclear-direct" and preview["entry"] is None
@@ -250,13 +254,13 @@ def test_native_browser_audio_contract(demo_url, tmp_path):
     from src.speech import WindowsTTS, read_wav
     incoming = tmp_path / "buyer.wav"
     WindowsTTS().synthesize("I need health insurance for my family.", incoming)
-    session = request(demo_url + "/api/sessions", {"pipeline": "voice", "generator": "hybrid"})
+    session = request(demo_url + "/api/sessions", {"pipeline": "voice", "generator": "template"})
     endpoint = f"{demo_url}/api/sessions/{session['id']}"
     headers = {"Content-Type": "audio/wav", "X-Request-ID": "native"}
     with urlopen(Request(endpoint + "/audio", incoming.read_bytes(), headers), timeout=30) as response:
         result = json.load(response)
     assert result["accepted"] and result["entry"]["response"]["state"]["need"] == "FAMILY_HEALTH"
-    assert result["entry"]["response"]["generation_route"] == "deterministic_task"
+    assert result["entry"]["response"]["validation"]["ok"]
     with urlopen(Request(endpoint + "/speech", b'{"turn": 1}', {"Content-Type": "application/json"}), timeout=30) as response:
         output = tmp_path / "agent.wav"
         output.write_bytes(response.read())

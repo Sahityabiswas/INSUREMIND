@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 
+from src.generation import GENERATORS
 from src.voice_runtime import voice_artifacts, voice_conversation
 from src.speech import ROOT, SpeechError, VoskASR, VoiceSession, WindowsTTS, play_audio, record_microphone
 
@@ -13,7 +14,7 @@ def main():
     parser.add_argument("--config", help="Optional voice experiment config; defaults to the chosen NLP backend")
     parser.add_argument("--wav", type=Path, help="Process an existing 16 kHz mono PCM WAV instead of the microphone")
     parser.add_argument("--output", type=Path, help="Persist response audio; otherwise temporary files are removed")
-    parser.add_argument("--generator", choices=["template", "ollama", "hybrid"], default="template")
+    parser.add_argument("--generator", choices=GENERATORS, default="template")
     parser.add_argument("--policy", choices=["ppo", "rule"], default="ppo")
     parser.add_argument("--checkpoint", type=Path, help="Explicit alternative PPO checkpoint")
     parser.add_argument("--nlp-model", type=Path, help="Explicit alternative voice NLP bundle")

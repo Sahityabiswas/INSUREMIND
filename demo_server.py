@@ -22,7 +22,7 @@ import uuid
 
 from src.common import NEEDS, PROFILES
 from src.conversation import ConversationSession
-from src.generation import OllamaClient
+from src.generation import GENERATORS, HostedClient, OllamaClient
 from src.state_products import PRODUCTS, eligible
 from src.voice_runtime import voice_artifacts, voice_conversation
 from src.understanding import selected_backend, status as understanding_status
@@ -53,7 +53,7 @@ def validate_settings(data):
     if type(settings["age"]) is not int or not 18 <= settings["age"] <= 100:
         raise APIError(400, "Buyer age must be a whole number between 18 and 100.")
     options = {"budget": ("low", "mid", "high", "unknown"), "profile": PROFILES,
-               "policy": ("ppo", "rule"), "generator": ("ollama", "template", "hybrid"),
+               "policy": ("ppo", "rule"), "generator": GENERATORS,
                "pipeline": ("text", "voice"), "nlp_backend": ("transformer", "nb")}
     for key, values in options.items():
         if settings[key] not in values:
@@ -306,12 +306,32 @@ def model_status():
     try:
         with urlopen("http://localhost:11434/api/tags", timeout=2) as response:
             names = [item["name"] for item in json.load(response).get("models", [])]
-        return {"online": True, "ready": model in names, "model": model, "models": names}
     except (OSError, ValueError, KeyError, URLError):
-        return {"online": False, "ready": False, "model": model, "models": []}
+        return {"online": False, "ready": False, "loaded": False, "model": model, "models": []}
+    loaded = False
+    try:
+        with urlopen("http://localhost:11434/api/ps", timeout=2) as response:
+            loaded = any(item.get("name") == model for item in json.load(response).get("models", []))
+    except (OSError, ValueError, KeyError, URLError):
+        pass
+    return {"online": True, "ready": model in names, "loaded": loaded, "model": model, "models": names}
 
 
-def start_local_ollama():
+def prepare_local_model():
+    deadline = time.monotonic() + 240
+    while time.monotonic() < deadline:
+        status = model_status()
+        if status["online"]:
+            if status["ready"] and not status["loaded"]:
+                try:
+                    OllamaClient(status["model"], profile="voice").prepare()
+                except (OSError, ValueError, KeyError) as error:
+                    print(f"Local model warm-up failed: {type(error).__name__}", flush=True)
+            return
+        time.sleep(1)
+
+
+def start_local_ollama(*, cpu_only=False):
     executable = ROOT / ".runtime" / "ollama" / "ollama.exe"
     if model_status()["online"] or not executable.is_file():
         return
@@ -321,6 +341,9 @@ def start_local_ollama():
     environment = os.environ.copy()
     environment.update(OLLAMA_MODELS=str(runtime / "models"), TEMP=str(runtime / "tmp"),
                        TMP=str(runtime / "tmp"), TMPDIR=str(runtime / "tmp"))
+    if cpu_only:
+        environment.update(OLLAMA_LLM_LIBRARY="cpu", OLLAMA_VULKAN="false", CUDA_VISIBLE_DEVICES="-1",
+                           HIP_VISIBLE_DEVICES="-1", GGML_VK_VISIBLE_DEVICES="-1")
     with (runtime / "ollama-server.log").open("a", encoding="utf-8") as log:
         subprocess.Popen([str(executable), "serve"], stdout=log, stderr=subprocess.STDOUT, env=environment,
                          creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
@@ -402,7 +425,7 @@ class DemoHandler(BaseHTTPRequestHandler):
             path = parsed.path
             if method == "GET":
                 if path == "/api/status":
-                    self.send_content(200, {"ollama": model_status(), **runtime_status(),
+                    self.send_content(200, {"ollama": model_status(), "hosted": HostedClient().status(), **runtime_status(),
                                            "profiles": PROFILES, "needs": NEEDS, "max_message": MAX_MESSAGE})
                 elif path == "/api/products":
                     query = parse_qs(parsed.query)
@@ -486,14 +509,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--no-start-ollama", action="store_true")
+    parser.add_argument("--ollama-cpu", action="store_true", help="Skip GPU discovery when starting project-local Ollama")
     args = parser.parse_args()
     if not args.no_start_ollama:
-        start_local_ollama()
+        start_local_ollama(cpu_only=args.ollama_cpu)
     try:
         server = DemoServer(("127.0.0.1", args.port))
     except OSError as error:
         parser.error(f"Cannot use port {args.port}: {error}. Try --port {args.port + 1}.")
     print(f"Insurance demo: http://127.0.0.1:{server.server_port}", flush=True)
+    if not args.no_start_ollama:
+        threading.Thread(target=prepare_local_model, daemon=True).start()
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -6,7 +6,7 @@ from . import nlp, ppo_numpy
 from .agents import rule_policy
 from .common import ACTIONS, PROFILES
 from .generation import ResponseGenerator
-from .dialogue_flow import DiscoveryFlow
+from .dialogue_flow import DiscoveryFlow, amount_answer, buyer_question
 from .sales_phrases import PAUSE_PHRASES
 from .sim_env import action_mask
 from .state_products import Memory, build_state, encode, STATE_DIM, recommend
@@ -55,7 +55,9 @@ class ConversationSession:
         understanding = dict(raw_understanding)
         entities = nlp.extract_needs(text)
         cues = nlp.live_cues(text)
-        pause = cues["sales_pause"] if self.generator.sales_phrases else None
+        live = self.generator.sales_phrases
+        pause = cues["sales_pause"] if live else None
+        question = buyer_question(text) if live else None
         if pause:
             cues["ready_to_proceed"] = False
         previous_need = self.need
@@ -84,6 +86,8 @@ class ConversationSession:
         if entities["needs"]:
             self.need = entities["needs"][0]
         for name in ("budget", "existing_coverage"):
+            if name == "budget" and live and self.budget != "unknown" and not entities["budget_explicit"]:
+                continue
             if entities[name] != "unknown":
                 setattr(self, "existing" if name == "existing_coverage" else name, entities[name])
         if entities["age"] is not None:
@@ -112,17 +116,25 @@ class ConversationSession:
             if cues["amount"] is not None and not answered:
                 self.amount_context = {"value": cues["amount"], "kind": "unknown", "period": "unknown"}
                 task, decision_reason = "clarify_amount", "ambiguous_amount"
-            elif self.amount_context["value"] is not None and cues["amount_kind"] != "unknown" and not cues["payment_question"]:
-                self.amount_context.update(kind=cues["amount_kind"], period=cues["period"])
+            elif self.amount_context["value"] is not None and not cues["payment_question"]:
+                kind = cues["amount_kind"]
+                if not live and kind != "unknown":
+                    self.amount_context.update(kind=kind, period=cues["period"])
+                elif self.amount_context["kind"] == "unknown" and amount_answer(text, kind):
+                    self.amount_context.update(kind=kind, period=cues["period"])
+                    if kind == "coverage":
+                        self.discovery.coverage = self.amount_context["value"]
+                    else:
+                        self.premium_budget = dict(self.amount_context)
             if cues["payment_question"]:
                 task, decision_reason = "explain_payment", "no_verified_premium_quote"
-            elif self.amount_context["value"] is not None and self.amount_context["kind"] == "unknown":
+            elif self.amount_context["value"] is not None and self.amount_context["kind"] == "unknown" and (not live or cues["amount"] is not None):
                 task, decision_reason = "clarify_amount", "ambiguous_amount"
-            elif self.need and previous_need is None and cues["product_request"] and understanding["objection"] == "NONE":
+            elif self.need and previous_need is None and cues["product_request"] and understanding["objection"] == "NONE" and not question:
                 task, decision_reason = "initial_discovery", "initial_discovery_mask"
-            if not self.need and not cues["family_approval"]:
+            if not self.need and not cues["family_approval"] and (not live or (not task and not question)):
                 task, decision_reason = "clarify_need", "unconfirmed_insurance_need"
-            if self.discovery.active and not cues["payment_question"] and not cues["family_approval"] and entities["objection_hint"] in ("NONE", "ALREADY_INSURED"):
+            if self.discovery.active and not question and not cues["payment_question"] and not cues["family_approval"] and entities["objection_hint"] in ("NONE", "ALREADY_INSURED"):
                 guided_task = self.discovery.task(self.discovery_context())
                 if guided_task:
                     task, decision_reason = guided_task, "guided_discovery"
@@ -141,6 +153,8 @@ class ConversationSession:
         state["extracted_entities"] = entities
         state["premium_budget"] = self.premium_budget
         state["objections"] = understanding["objections"]
+        if question:
+            state["buyer_question"] = question
         # Audio can affect wording style only. It cannot supply consent, policy state or purchase readiness.
         state["acoustic_emotion"] = acoustic
         state["communication_style"] = "patient, brief and non-pressuring" if acoustic and acoustic.get("status") == "estimated" and acoustic.get("label") in ("ANGRY", "SAD") else "neutral and non-pressuring"
@@ -191,6 +205,14 @@ class ConversationSession:
         if not stop and task in ("clarify_amount", "explain_payment"):
             action = "AFFORDABILITY_FRAMING" if task == "explain_payment" and available else "ASK_CLARIFYING_QUESTION"
             decision_source = "conversation_guard"
+        elif not stop and task is None and state.get("buyer_question"):
+            question = state["buyer_question"]
+            if question == "existing_policy_terms" or not available:
+                requested = "BUILD_TRUST" if question in ("existing_policy_terms", "waiting_period", "exclusions") else "ASK_CLARIFYING_QUESTION"
+            else:
+                requested = "COMPARE_OPTIONS" if question == "compare_options" else "EXPLAIN_PRODUCT"
+            if mask[ACTIONS.index(requested)]:
+                action, decision_source, decision_reason = requested, "buyer_request", question
         dialogue = [{"customer": turn["customer"], "agent": turn["agent"]} for turn in self.memory.h]
         result = self.generator.generate(action, state, self.responses, text, dialogue=dialogue)
         self.memory.add({"customer": text, "agent": result["text"], "reaction": understanding["emotion"]})

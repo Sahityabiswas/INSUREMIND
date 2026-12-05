@@ -18,7 +18,7 @@ REPORTED = ["i am looking for cavalier saudis are my family",
 @pytest.mark.parametrize("policy", ["rule", "ppo"])
 def test_reported_sequence_continues_through_summary_and_explicit_stop(pipeline, policy):
     make = voice_conversation if pipeline == "voice" else ConversationSession
-    session = make(policy=policy, generator="hybrid", age=35, budget="low", profile="FAMILY_ORIENTED")
+    session = make(policy=policy, generator="template", age=35, budget="low", profile="FAMILY_ORIENTED")
     replies = [session.reply(text) for text in REPORTED]
     assert all(not reply["closed"] and not reply["llm_attempted"] and reply["validation"]["ok"] for reply in replies)
     assert replies[0]["state"]["dialogue_task"] == "clarify_need"
@@ -102,7 +102,7 @@ def test_structured_questions_never_wait_for_llm(provider):
 def test_transcript_review_does_not_mutate_memory_and_correction_is_audited():
     store = SessionStore()
     store.asr = Recognizer(REPORTED[0], .3)
-    session = store.create({"pipeline": "voice", "generator": "hybrid"})
+    session = store.create({"pipeline": "voice", "generator": "template"})
     preview = store.reply_audio(session["id"], wav_bytes(), "preview", review=True)
     record = store.get(session["id"])
     assert preview["review"] and not preview["accepted"] and record.engine.turn == 0 and not record.history
@@ -133,7 +133,7 @@ def test_native_guided_audio_reaches_summary_without_false_rejection(tmp_path):
                "Five hundred thousand.", "No.", "Yes please."]
     jobs = [{"text": text, "output": tmp_path / f"buyer-{i}.wav"} for i, text in enumerate(phrases)]
     WindowsTTS().synthesize_many(jobs)
-    session = voice_conversation(policy="ppo", generator="hybrid", age=35, budget="low")
+    session = voice_conversation(policy="ppo", generator="template", age=35, budget="low")
     voice = VoiceSession(session, VoskASR(), None)
     replies = [voice.reply_audio(job["output"], tmp_path / f"reply-{i}.wav") for i, job in enumerate(jobs)]
     heard = [(r["transcript"] or {}).get("normalized_text") for r in replies]

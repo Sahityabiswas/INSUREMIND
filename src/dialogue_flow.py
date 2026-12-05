@@ -12,6 +12,42 @@ QUESTIONS = {
     "budget": "Which synthetic premium band should I use: low, medium or high?",
 }
 
+QUESTION_GUIDANCE = {
+    "compare_options": "Contrast the eligible cover amounts and premium bands in one short sentence. If only one matches, say so. Do not list other terms.",
+    "waiting_period": "Explain that a waiting period is the time before a specified benefit starts. Use listed waiting periods only for eligible demo options.",
+    "exclusions": "Explain that exclusions are situations the policy leaves out. Describe only listed exclusions for eligible demo options.",
+    "coverage_details": "Answer the coverage question using the listed eligible facts. If a detail is missing, say it needs checking in the policy terms.",
+    "existing_policy_terms": "Explain that the buyer's current policy terms determine the answer. Ask them to check the relevant written term without assuming what their policy covers.",
+}
+
+
+def buyer_question(text):
+    text = text.lower().replace("’", "'")
+    if "?" not in text and not re.search(r"\b(?:can you|could you|would you|how (?:does|should|do|can)|what|explain|tell me|show me|compare)\b", text):
+        return None
+    if re.search(r"\b(?:compare|difference between|side by side)\b", text):
+        return "compare_options"
+    if re.search(r"\b(?:my|our) (?:(?:current|existing|health|life|family) )*(?:policy|plan|insurance)\b", text) and re.search(r"\b(?:waiting period|exclusions?|cover(?:age|s|ed)?)\b", text):
+        return "existing_policy_terms"
+    if re.search(r"\bwaiting periods?\b", text):
+        return "waiting_period"
+    if re.search(r"\b(?:exclusions?|excluded|left out|doesn't cover|does not cover)\b", text):
+        return "exclusions"
+    if re.search(r"\b(?:options?|benefits?|what (?:is|does it) cover(?:ed)?|what does (?:it|this plan) include)\b", text):
+        return "coverage_details"
+    return None
+
+
+def amount_answer(text, kind):
+    """Classify a prior bare amount only when the buyer answers the clarification."""
+    text = text.lower().strip().replace("’", "'").rstrip(".!")
+    prefix = r"(?:(?:it's|it is|that's|that is|i mean|i meant|for|as|my|the)\s+)*"
+    if kind == "coverage":
+        return bool(re.fullmatch(prefix + r"(?:desired |total )?(?:coverage|cover|sum insured)(?: amount)?", text))
+    if kind == "premium_budget":
+        return bool(re.fullmatch(prefix + r"(?:monthly |annual |yearly )?(?:premium|budget|premium budget)(?: per (?:month|year))?", text))
+    return False
+
 
 class DiscoveryFlow:
     def __init__(self):

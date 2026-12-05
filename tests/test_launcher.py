@@ -3,6 +3,19 @@ import sys
 import run_llm as launcher
 
 
+def test_hosted_launcher_skips_local_server(monkeypatch):
+    monkeypatch.setattr(sys, "argv", ["run_llm.py", "--generator", "hosted"])
+
+    def unexpected_local_start(*args):
+        raise AssertionError("Hosted mode does not need an Ollama server")
+
+    monkeypatch.setattr(launcher, "prepare_ollama", unexpected_local_start)
+    commands = []
+    monkeypatch.setattr(launcher.subprocess, "call", lambda command, **kwargs: commands.append(command) or 0)
+    assert launcher.main() == 0
+    assert commands[0][2:4] == ["--generator", "hosted"]
+
+
 def test_slow_server_start_uses_project_storage(tmp_path, monkeypatch):
     executable = tmp_path / ".runtime" / "ollama" / "ollama.exe"
     executable.parent.mkdir(parents=True)

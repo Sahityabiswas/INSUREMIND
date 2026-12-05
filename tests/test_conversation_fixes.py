@@ -39,9 +39,31 @@ def test_amount_clarification_does_not_guess_a_budget_band():
     clarified = session.reply("coverage")
     assert clarified["state"]["amount_context"]["kind"] == "coverage"
     assert clarified["state"]["amount_context"]["value"] == 250000
+    assert clarified["state"]["coverage_target"] == 250000
     assert clarified["state"]["budget"] == "low"
     stop = session.reply("Please stop. I am not interested.")
     assert stop["action"] == "RESPECT_REJECTION" and stop["closed"]
+
+
+def test_buyer_question_can_interrupt_an_unresolved_amount_and_override_policy():
+    session = ConversationSession("rule", "template", age=35, budget="mid")
+    session.reply("I need family health insurance.")
+    session.reply("Around 250000")
+    answer = session.reply("What does the waiting period mean for coverage?")
+    assert answer["decision_source"] == "buyer_request" and answer["decision_reason"] == "waiting_period"
+    assert answer["state"]["amount_context"]["kind"] == "unknown"
+    assert "before a specific benefit starts" in answer["text"]
+    assert answer["validation"]["ok"]
+
+
+def test_buyer_can_compare_eligible_catalogue_options_directly():
+    session = ConversationSession("ppo", "template", age=35, budget="mid")
+    result = session.reply("I want family health insurance. Can you compare the options?")
+    assert result["action"] == "COMPARE_OPTIONS" and result["decision_source"] == "buyer_request"
+    assert [fact["product_id"] for fact in result["facts"]] == ["HLTH-5L", "HLTH-10L"]
+    existing = session.reply("What is the waiting period on my current policy?")
+    assert existing["decision_reason"] == "existing_policy_terms" and not existing["facts"]
+    assert "written terms of your current policy" in existing["text"]
 
 
 def test_real_family_approval_is_not_suppressed():

@@ -158,6 +158,7 @@ def extract_needs(text):
     needs = exact["needs"]
     objs = [v for k, v in OBJ_KEYS.items() if k in t]
     budget = next((b for b in ("low", "mid", "high") if f"{b} budget" in t), "unknown")
+    budget_explicit = budget != "unknown"
     if budget == "unknown" and any(w in t for w in ["cheap", "expensive", "can't afford", "too high"]):
         budget = "low"
     if "individual" in t and "health" in t:
@@ -171,7 +172,7 @@ def extract_needs(text):
     if "already have" in t or "current policy" in t or "existing policy" in t:
         existing = f"partial-{amount.group(1)}L" if amount else "insured-unspecified"
     return {"needs": list(dict.fromkeys(needs)), "objection_hint": objs[0] if objs else "NONE",
-            "budget": budget, "existing_coverage": existing,
+            "budget": budget, "budget_explicit": budget_explicit, "existing_coverage": existing,
             "age": exact["age"], "amounts": exact["amounts"], "entities": exact["entities"],
             "extractor": exact["extractor"],
             "extractor_error": exact["extractor_error"],

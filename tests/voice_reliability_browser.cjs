@@ -12,7 +12,7 @@ module.exports = async function voiceReliability(browser, url, artifacts, voiceW
   const speechPattern = "**/api/sessions/*/speech";
   const busy = (code) => ({status: 503, contentType: "application/json", body: JSON.stringify({code, error: "Speech service busy"})});
   async function ready() {
-    await page.waitForFunction(() => state.session && !state.busy && !document.querySelector("#message").disabled, null, {timeout: 125000});
+    await page.waitForFunction(() => state.session && !state.busy && !document.querySelector("#message").disabled, null, {timeout: 245000});
   }
   async function reset() {
     await page.locator("#new-session").click();
