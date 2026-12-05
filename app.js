@@ -46,7 +46,7 @@ function backendFetch(path, options) {
 async function api(path, data) {
   const response = await backendFetch(path, {method: data ? "POST" : "GET",
     headers: data ? {"Content-Type": "application/json"} : {}, body: data ? JSON.stringify(data) : undefined,
-    signal: AbortSignal.timeout(path.endsWith("/messages") || path === "/api/sessions" ? 120000 : 15000)});
+    signal: AbortSignal.timeout(path === "/api/sessions" ? 240000 : path.endsWith("/messages") ? 120000 : 15000)});
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
   return result;
@@ -132,7 +132,8 @@ function updateSettings() {
   $("#buyer-subtitle").textContent = `Age ${current.age || "--"} / ${current.budget === "mid" ? "Medium" : human(current.budget)} budget`;
   if ($("#empty-profile")) $("#empty-profile").textContent = `${human(current.profile)} buyer / Age ${current.age || "--"}`;
   const active = state.session?.settings || current;
-  $("#engine-label").textContent = `${active.policy === "ppo" ? "PPO" : "Rules"} + ${{ollama: "Local LLM", hybrid: "Hybrid", template: "Templates"}[active.generator]}`;
+  $("#engine-label").textContent = `${active.policy === "ppo" ? "PPO" : "Rules"} + ${{ollama: "Local LLM", hybrid: "Hybrid", hosted: "Hosted API", template: "Templates"}[active.generator]}`;
+  if (state.status) renderModelStatus(current.generator);
   $("#pipeline-label").textContent = active.pipeline === "voice" ? "VOICE-TRAINED AGENT" : "TEXT-TRAINED AGENT";
   $("#checkpoint-name").textContent = `${active.pipeline === "voice" ? "Voice-trained" : "Text-trained"} ${active.policy === "ppo" ? "PPO" : "rule baseline"}`;
   $("#checkpoint-path").textContent = active.policy === "rule" ? "Rule policy / shared conversation guards" :
@@ -237,7 +238,9 @@ async function newSession() {
 
 function sourceName(response) {
   if (response.source === "ollama") return "Local LLM";
+  if (response.source === "hosted") return "Hosted LLM";
   if (response.action === "RESPECT_REJECTION") return "Safety template";
+  if (response.generation_reason === "hosted_credits_required") return "Template fallback · cloud credits required";
   if (response.generation_route === "llm_fallback" || response.llm_error || response.llm_rejected) return "Template fallback";
   if (response.generation_route === "deterministic_task") return "Deterministic reply";
   return "Template";
@@ -377,6 +380,9 @@ function renderInspector(entry) {
       statePair("LLM time", `${Number(response.llm_seconds || 0).toFixed(2)} s`),
       statePair("Decision source", response.decision_source),
       statePair("Processing", `${(entry.duration_ms / 1000).toFixed(2)} s`));
+    if (response.generation_reason) $("#runtime-trace").append(statePair("Reply reason", response.generation_reason));
+    if (response.llm_metrics?.total_tokens !== undefined) $("#runtime-trace").append(statePair("Hosted tokens", response.llm_metrics.total_tokens));
+    if (response.decision_source === "buyer_request") $("#runtime-trace").append(statePair("Buyer question", response.decision_reason));
     if (response.sales_scenario) $("#runtime-trace").append(statePair("Sales scenario", response.sales_scenario));
     if (entry.voice) $("#runtime-trace").append(
       statePair("ASR confidence", percent(entry.voice.transcript.confidence, 1)),
@@ -603,7 +609,7 @@ async function sendAudio(blob, retry = null) {
   }, 1000);
   try {
     const response = await speechRequest(`/api/sessions/${state.session.id}/audio${state.pending.review ? "?review=1" : ""}`, {method: "POST", body: blob,
-      headers: {"Content-Type": "audio/wav", "X-Request-ID": state.pending.request_id}, signal: AbortSignal.timeout(90000)}, (value) => {waiting = value;});
+      headers: {"Content-Type": "audio/wav", "X-Request-ID": state.pending.request_id}, signal: AbortSignal.timeout(180000)}, (value) => {waiting = value;});
     const result = await response.json();
     state.pending = null; state.failed = null;
     if (result.review && result.transcript) {
@@ -752,13 +758,27 @@ async function loadResults() {
     "Historical NB voice experiment, before explicit-stop and guided-intake fixes. Synthetic system-voice recordings and simulated customers only. These scores do not evaluate the transformer runtime or LLM wording." :
     "Historical synthetic text experiment, before the current explicit-stop and guided-intake fixes. PPO has higher mean reward but lower conversion than the rule baseline. These scores do not measure the current runtime, voice pipeline or LLM wording.";
 }
+function renderModelStatus(generator) {
+  const {ready, online, loaded, model} = state.status.ollama;
+  let available = ready;
+  let caption = ready ? loaded === false ? "Local model installed" : "Local model ready" : online ? "Model missing" : "Local model offline";
+  let modelName = model;
+  if (generator === "hosted") {
+    const hosted = state.status.hosted;
+    const provider = hosted?.provider === "ollama-cloud" ? "Ollama Cloud" : "Hosted API";
+    available = Boolean(hosted?.configured);
+    modelName = hosted?.model || "";
+    const details = {hosted_key_missing: "needs a key", hosted_model_missing: "needs a model",
+      hosted_settings_invalid: "settings invalid"}[hosted?.issue];
+    caption = provider + " " + (available ? "configured" : details || "unavailable");
+  }
+  $("#model-status").className = `connection ${available ? "" : "offline"}`;
+  $("#model-status").replaceChildren(element("span", "status-dot"), element("span", "", caption));
+  $("#model-status").title = modelName;
+}
 async function refreshStatus() {
   try {
     state.status = await api("/api/status");
-    const ready = state.status.ollama.ready;
-    $("#model-status").className = `connection ${ready ? "" : "offline"}`;
-    $("#model-status").replaceChildren(element("span", "status-dot"), element("span", "", ready ? "Local model ready" : state.status.ollama.online ? "Model missing" : "Local model offline"));
-    $("#model-status").title = state.status.ollama.model;
     if (!state.session) {
       $("#nlp-backend").value = state.status.understanding?.backend || "nb";
       if (!state.status.voice.nlp_ready) state.pipeline = "text";

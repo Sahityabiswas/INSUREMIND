@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="styles.css">
   <script src="vendor/lucide.min.js" defer></script>
   <script src="audio.js" defer></script>
-  <script src="app.js?v=pair2" defer></script>
+  <script src="app.js?v=hosted1" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -54,7 +54,7 @@
         <fieldset><legend>Decision policy</legend><div class="segmented" id="policy-control"><button type="button" data-policy="ppo" class="selected" aria-pressed="true"><i data-lucide="brain-circuit"></i>PPO</button><button type="button" data-policy="rule" aria-pressed="false"><i data-lucide="list-checks"></i>Rules</button></div></fieldset>
         <label>Language classifier<select id="nlp-backend"><option value="transformer">MiniLM + RoBERTa</option><option value="nb">Naive Bayes baseline</option></select></label>
         <span id="nlp-status" class="model-detail" role="status">Checking classifiers</span>
-        <fieldset><legend>Response engine</legend><div class="segmented" id="generator-control"><button type="button" data-generator="hybrid" class="selected" aria-pressed="true" title="Deterministic task replies; local LLM for open-ended wording">Hybrid</button><button type="button" data-generator="ollama" aria-pressed="false" title="Local LLM wording">LLM</button><button type="button" data-generator="template" aria-pressed="false">Templates</button></div></fieldset>
+        <fieldset><legend>Response engine</legend><div class="segmented" id="generator-control"><button type="button" data-generator="hybrid" class="selected" aria-pressed="true" title="Deterministic task replies; local LLM for open-ended wording">Hybrid</button><button type="button" data-generator="ollama" aria-pressed="false" title="Local LLM wording">LLM</button><button type="button" data-generator="hosted" aria-pressed="false" title="Use the server's hosted API for conversation text">Hosted API</button><button type="button" data-generator="template" aria-pressed="false">Templates</button></div></fieldset>
         <button class="button apply-profile" id="apply-profile" type="submit" disabled><i data-lucide="check"></i>Apply profile</button>
       </form>
       <section class="scenario-section">
@@ -128,10 +128,10 @@
   <div id="toast" class="toast" role="status" hidden></div>
   <dialog id="mobile-connect-dialog" aria-labelledby="mobile-connect-title">
     <h2 id="mobile-connect-title">Connect to INSUREMIND</h2>
-    <p>Paste your full private mobile link into the access key field, or enter the backend URL and key separately.</p>
+    <p>Paste your private mobile link below, or enter the backend URL and mobile pairing key separately.</p>
     <form id="mobile-connect-form" class="mobile-connect-form">
       <label>Backend URL<input id="mobile-backend" type="url" autocomplete="url" maxlength="512"></label>
-      <label>Access key or private link<input id="mobile-key" type="password" autocomplete="off" maxlength="512"></label>
+      <label>Mobile pairing key or private link<input id="mobile-key" type="password" autocomplete="off" maxlength="512"></label>
       <p id="mobile-connect-error" class="voice-feedback" role="alert" hidden></p>
       <button id="mobile-connect-button" class="button primary" type="submit">Connect</button>
     </form>
