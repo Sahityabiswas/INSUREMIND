@@ -17,6 +17,10 @@ PREF = {"PRICE_SENSITIVE": ["AFFORDABILITY_FRAMING", "OFFER_ALTERNATIVE", "VALUE
     "INFORMATION_SEEKING": ["EXPLAIN_PRODUCT", "COMPARE_OPTIONS", "ASK_CLARIFYING_QUESTION"],
     "LOYAL_TO_EXISTING_INSURER": ["DISCOVER_COVERAGE_GAP", "COMPARE_OPTIONS", "YES_YES_FRAMING"]}
 BAD_EARLY_CLOSE = ["ASK_FOR_COMMITMENT", "COMPARE_OPTIONS", "OFFER_ALTERNATIVE"]
+NEGOTIATION_OPENINGS = tuple(
+    f"I need family health insurance with {cover} lakh cover. My budget is {cap} rupees per {period}."
+    for cover in (5, 10, 15) for cap, period in ((1500, "month"), (2500, "month"), (30000, "year"))
+)
 
 class CustomerSim:
     def __init__(self, seed=0, observable_dialogue=False):
@@ -143,7 +147,7 @@ def action_mask(stage, turn, need_known, stop_requested=False, available_product
 class InsuranceEnv(gym.Env):
     metadata = {"render_modes": []}
     def __init__(self, reward_weights=None, seed=42, max_turns=20, disabled_features=(),
-                 banned_actions=(), generator=None, observable_dialogue=False):
+                 banned_actions=(), generator=None, observable_dialogue=False, negotiation_state=False):
         super().__init__()
         self.action_space = spaces.Discrete(len(ACTIONS))
         self.observation_space = spaces.Box(low=0, high=1, shape=(STATE_DIM,), dtype=np.float32)
@@ -154,6 +158,7 @@ class InsuranceEnv(gym.Env):
         self.generator = generator or ResponseGenerator()
         self._done = True
         self.observable_dialogue = observable_dialogue
+        self.negotiation_state = negotiation_state
         self.sim = CustomerSim(seed, observable_dialogue)
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
@@ -163,6 +168,8 @@ class InsuranceEnv(gym.Env):
         self._cs = cs
         self._history, self._done = [], False
         self.customer_text = "I'd like to discuss insurance options."
+        if self.negotiation_state and self.sim.need == "FAMILY_HEALTH":
+            self.customer_text = self.sim.rng.choice(NEGOTIATION_OPENINGS)
         self._state = self._build_state("neutral")
         return self._observe(), self._info()
 

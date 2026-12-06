@@ -13,7 +13,8 @@ import numpy as np
 from . import nlp
 from .common import ACTIONS, NEEDS
 from .conversation import ConversationSession
-from .sim_env import InsuranceEnv
+from .sim_env import InsuranceEnv, NEGOTIATION_OPENINGS
+from .state_products import NEGOTIATION_STATE_DIM
 from .speech import ROOT, NoSpeechError, SpeechError, file_sha256, read_wav
 
 TASKS = {"intent": "customer_intent", "emotion": "customer_emotion",
@@ -33,7 +34,7 @@ def read_jsonl(path):
         return [json.loads(line) for line in handle if line.strip()]
 
 
-def simulator_utterances(observable_dialogue=False):
+def simulator_utterances(observable_dialogue=False, negotiation_state=False):
     phrases = ["I'd like to discuss insurance options.", "That makes sense, tell me more.",
             "Hmm, I need to think about it.", "No, that's not what I want.",
             "Please stop. I am not interested."] + [
@@ -43,10 +44,13 @@ def simulator_utterances(observable_dialogue=False):
         phrases += ["That is too expensive for my budget.", "I need more information about the exclusions.",
                     "I already have an insurance policy.", "I understand the terms and I am ready to proceed.",
                     "That makes sense. How would the next step work?"]
+    if negotiation_state:
+        phrases.extend(NEGOTIATION_OPENINGS)
     return phrases
 
 
-def prepare_corpus(folder, asr, tts, limit=80, rates=None, observable_dialogue=False, reuse_manifest=None):
+def prepare_corpus(folder, asr, tts, limit=80, rates=None, observable_dialogue=False, reuse_manifest=None,
+                   negotiation_state=False):
     folder = Path(folder)
     rates = rates or {"train": 0, "val": -1, "test": 1}
     if limit <= 0 or set(rates) != {"train", "val", "test"}:
@@ -70,7 +74,7 @@ def prepare_corpus(folder, asr, tts, limit=80, rates=None, observable_dialogue=F
                 break
         entries = [{"kind": "nlp", "labels": row, "text": row["text"],
                     "source_sha256": file_sha256(source)} for row in selected]
-        entries += [{"kind": "simulator", "text": text} for text in simulator_utterances(observable_dialogue)]
+        entries += [{"kind": "simulator", "text": text} for text in simulator_utterances(observable_dialogue, negotiation_state)]
         for entry in entries:
             key = hashlib.sha256(json.dumps([entry["text"], tts.voice, rates[split]], ensure_ascii=True).encode()).hexdigest()[:24]
             path = (folder / "audio" / f"{key}.wav").resolve()
@@ -198,10 +202,10 @@ def train_nlp(rows, output):
 
 
 class TranscriptChannel:
-    def __init__(self, rows, split, observable_dialogue=False):
+    def __init__(self, rows, split, observable_dialogue=False, negotiation_state=False):
         self.lookup = {row["text"]: row["transcript"] for row in rows
                        if row["kind"] == "simulator" and row["split"] == split}
-        missing = set(simulator_utterances(observable_dialogue)) - self.lookup.keys()
+        missing = set(simulator_utterances(observable_dialogue, negotiation_state)) - self.lookup.keys()
         if missing:
             raise ValueError(f"Missing {len(missing)} simulator speech transcripts for {split}")
 
@@ -225,11 +229,14 @@ class SpeechInsuranceEnv(gym.Env):
     metadata = {"render_modes": []}
 
     def __init__(self, channel, predictor, reward_weights=None, max_turns=20, min_confidence=0.55,
-                 observable_dialogue=False):
+                 observable_dialogue=False, negotiation_state=False):
         self.forward = _GeneratedResponse()
         self.env = InsuranceEnv(reward_weights=reward_weights, max_turns=max_turns, generator=self.forward,
-                                observable_dialogue=observable_dialogue)
+                                observable_dialogue=observable_dialogue, negotiation_state=negotiation_state)
         self.action_space, self.observation_space = self.env.action_space, self.env.observation_space
+        self.negotiation_state = negotiation_state
+        if negotiation_state:
+            self.observation_space = gym.spaces.Box(low=0, high=1, shape=(NEGOTIATION_STATE_DIM,), dtype=np.float32)
         self.channel, self.predictor, self.min_confidence = channel, predictor, min_confidence
 
     def _prepare(self, info):
@@ -256,7 +263,8 @@ class SpeechInsuranceEnv(gym.Env):
         super().reset(seed=seed)
         _, info = self.env.reset(seed=seed, options=options)
         self.session = ConversationSession("rule", profile=self.env.sim.profile, age=self.env.sim.age,
-                                           predictor=self.predictor, sales_phrases=False)
+                                           predictor=self.predictor, sales_phrases=self.negotiation_state,
+                                           negotiation_state=self.negotiation_state)
         self.initial_objection = self.env.sim.s["objection"] != "NONE"
         self.done = False
         return self._prepare(info)

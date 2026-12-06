@@ -1,4 +1,5 @@
 """Shared voice artifact selection for the CLI and local web application."""
+import os
 from pathlib import Path
 
 from .common import load_config
@@ -11,7 +12,15 @@ def voice_artifacts(config_path=None, backend=None):
     from .understanding import selected_backend
     backend = backend or selected_backend()
     default = "configs/voice_transformer.yaml" if backend == "transformer" else "configs/voice.yaml"
-    config = load_config(config_path or ROOT / default)
+    configured = os.environ.get("INSURANCE_VOICE_CONFIG")
+    if config_path:
+        config = load_config(config_path)
+    elif configured:
+        requested = load_config(ROOT / configured)
+        config = (requested if requested["training"].get("nlp_backend", "nb") == backend
+                  else load_config(ROOT / default))
+    else:
+        config = load_config(ROOT / default)
     output = ROOT / config["training"]["output_dir"]
     return config, output, output / "checkpoints/ppo_voice.npz", output / "nlp_models.json"
 

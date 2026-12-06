@@ -1,6 +1,7 @@
 """Phase 4-5: state builder/encoder/memory + product/rule engine (independently testable)."""
 import os, json
 from collections import deque
+from math import isfinite, log1p
 from .common import INTENTS, EMOTIONS, NEEDS, OBJECTIONS, STAGES, PROFILES, ACTIONS, ACTION_TO_STRATEGY, onehot
 
 PRODUCTS = [
@@ -82,6 +83,35 @@ def encode(s):
 
 STATE_DIM = 94
 
+AGENT_QUESTIONS = (
+    "need", "age", "coverage", "existing", "budget", "amount_kind", "payment_period",
+    "price_priority", "other_quote", "rating_zone", "household", "eldest_age", "child_age", "review", "other",
+)
+NEGOTIATION_STATE_DIM = STATE_DIM + 7 + 2 * len(AGENT_QUESTIONS)
+
+
+def encode_negotiation(state):
+    """Extend the legacy observation using only buyer-confirmed conversation data."""
+    def money(value):
+        if isinstance(value, (int, float)) and 0 < value <= 10 ** 12 and isfinite(value):
+            return log1p(value) / log1p(10 ** 12)
+        return 0.0
+
+    budget = state.get("premium_budget") or {}
+    budget_value = money(budget.get("value"))
+    coverage_value = money(state.get("coverage_target"))
+    period = budget.get("period")
+    return [
+        *encode(state),
+        float(bool(budget_value)), budget_value,
+        float(period == "monthly"), float(period == "annual"),
+        float(bool(coverage_value)), coverage_value,
+        float(budget.get("currency") not in (None, "INR", "unspecified")),
+        *(float(question in state.get("agent_questions", ())) for question in AGENT_QUESTIONS),
+        *(float(question == state.get("last_agent_question")) for question in AGENT_QUESTIONS),
+    ]
+
+
 def ablate_observation(observation, disabled=()):
     """Remove features consistently during both policy training and evaluation."""
     import numpy as np
@@ -101,14 +131,40 @@ def eligible(product, need, budget, age=35):
                 or product["product_type"] == "FAMILY_HEALTH" and "HEALTH" in need)
     return suitable and product["premium"] in BUDGET_OK.get(budget, BUDGET_OK["unknown"]) and lo <= age <= hi
 
+def insured_amount(product):
+    # Catalogue sums insured are structured lakh values.
+    value = product["sum_insured"]
+    return float(value[:-1]) * 100000 if value.endswith("L") else None
+
+
 def recommend(need, budget="unknown", age=35, minimum_cover=None):
     def enough_cover(product):
         if minimum_cover is None:
             return True
-        # Catalogue sums insured are structured lakh values, never premium quotes.
-        value = product["sum_insured"]
-        return value.endswith("L") and float(value[:-1]) * 100000 >= minimum_cover
+        value = insured_amount(product)
+        return value is not None and value >= minimum_cover
     return [dict(p) for p in PRODUCTS if eligible(p, need, budget, age) and enough_cover(p)]
+
+
+def compare_lower_cover(need, age, target=None, requested=None):
+    """Find age-eligible comparison rows without treating either as a recommendation."""
+    if not need or age is None:
+        return []
+    options = sorted(
+        (product for product in recommend(need, age=age) if insured_amount(product) is not None),
+        key=insured_amount,
+    )
+    if len(options) < 2:
+        return []
+    if target is None:
+        reference = options[-1]
+    else:
+        reference = next((product for product in options if insured_amount(product) >= target), None)
+    if reference is None:
+        return []
+    lower = [product for product in options if insured_amount(product) < insured_amount(reference)
+             and (requested is None or insured_amount(product) == requested)]
+    return [reference, lower[-1]] if lower else []
 
 def validate_claim(text, facts):
     """Conservative lexical guard; open-ended semantic claims require human review."""
@@ -117,7 +173,7 @@ def validate_claim(text, facts):
     def tokens(value):
         return {re.sub(r"[\s,]+", "", n.lower()).replace("lakhs", "l").replace("lakh", "l")
                 for n in re.findall(pattern, value, re.I)}
-    allowed = tokens(json.dumps(facts))
+    allowed = tokens(json.dumps(facts, ensure_ascii=False))
     bad = sorted(tokens(text) - allowed)
     for phrase in ("guaranteed approval", "guaranteed claim", "fully covered", "no exclusions", "cheapest", "best policy"):
         if phrase in text.lower():

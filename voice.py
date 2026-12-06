@@ -6,7 +6,8 @@ import tempfile
 
 from src.generation import GENERATORS
 from src.voice_runtime import voice_artifacts, voice_conversation
-from src.speech import ROOT, SpeechError, VoskASR, VoiceSession, WindowsTTS, play_audio, record_microphone
+from src.speech import ROOT, TONE_DEADLINE_SECONDS, SpeechError, VoskASR, VoiceSession, WindowsTTS, play_audio, record_microphone
+from src.voice_turns import AMOUNT_CONFIDENCE
 
 
 def main():
@@ -44,18 +45,22 @@ def main():
         parser.error(str(exc))
     cfg = config["asr"]
     voice = VoiceSession(session, VoskASR(ROOT / cfg["model_path"], cfg["max_audio_seconds"]),
-                         WindowsTTS(config["tts"]["voice"], config["tts"]["rate"]), cfg["min_confidence"])
+                          WindowsTTS(config["tts"]["voice"], config["tts"]["rate"]), cfg["min_confidence"],
+                          cfg.get("amount_confidence", AMOUNT_CONFIDENCE),
+                           tone_deadline=cfg.get("tone_deadline_seconds", TONE_DEADLINE_SECONDS))
     temporary_root = ROOT / ".runtime/speech"
     temporary_root.mkdir(parents=True, exist_ok=True)
     print("Local voice research agent. Synthetic products; no real quote, issuance or payment.")
     print("Audio is processed locally. Microphone capture starts only after Enter. Ctrl+C or /quit stops.")
     attempt = 0
+    prior_review = None
     try:
         while not session.closed:
             with tempfile.TemporaryDirectory(dir=temporary_root) as tmp:
                 incoming = args.wav or Path(tmp) / "customer.wav"
                 if not args.wav:
-                    if input("Enter to record, /quit to exit: ").strip().lower() == "/quit":
+                    prompt = "Enter to answer the voice question, /quit to exit: " if prior_review else "Enter to record, /quit to exit: "
+                    if input(prompt).strip().lower() == "/quit":
                         break
                     print(f"Recording now (maximum {args.seconds:g} seconds)...")
                     if args.fixed_window:
@@ -68,8 +73,9 @@ def main():
                     outgoing = args.output.with_name(args.output.stem + suffix + ".wav")
                 else:
                     outgoing = Path(tmp) / "agent.wav"
-                result = voice.reply_audio(incoming, outgoing)
-                print("Heard:", (result["transcript"] or {}).get("normalized_text", "[no speech]"))
+                result = voice.reply_audio(incoming, outgoing, prior_review=prior_review)
+                prior_review = result if result.get("clarification") else None
+                print("Heard:", result.get("draft_text") or (result["transcript"] or {}).get("normalized_text", "[no speech]"))
                 print("Agent:", result["spoken_text"])
                 if result["tts_error"]:
                     print("Speech output unavailable:", result["tts_error"])

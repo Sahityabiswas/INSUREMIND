@@ -124,8 +124,10 @@ def save(agent, path):
 
 def load(path, obs_dim, n_act):
     with np.load(path + ("" if path.endswith(".npz") else ".npz")) as d:
-        if d["W"].shape != (obs_dim, n_act):
+        dimensions = (obs_dim,) if isinstance(obs_dim, int) else obs_dim
+        shape = d["W"].shape
+        if len(shape) != 2 or shape[0] not in dimensions or shape[1] != n_act:
             raise ValueError("PPO checkpoint has incompatible dimensions; run run_all.py")
-        a = LinearPPO(obs_dim, n_act)
+        a = LinearPPO(shape[0], n_act)
         a.W, a.b, a.vw, a.vb = d["W"].copy(), d["b"].copy(), d["vw"].copy(), float(d["vb"])
     return a

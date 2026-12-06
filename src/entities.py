@@ -1,6 +1,7 @@
 """spaCy phrase entities and explicit, unit-preserving numeric rules. No statistical NER."""
 from decimal import Decimal
 from functools import lru_cache
+import os
 import re
 
 PHRASES = {
@@ -16,9 +17,27 @@ NUMBER = r"(?P<value>\d[\d,]*(?:\.\d+)?)\s*(?P<unit>crores?|lakhs?|thousand|l|k)
 AMOUNT = re.compile(NUMBER, re.I)
 CUES = re.compile(r"\b(?P<premium_budget>premium|budget|payment)\b|\b(?P<coverage>coverage|cover|sum insured)\b", re.I)
 
+def payment_period(text):
+    monthly = re.search(r"\b(?:monthly|per month|a month)\b|/\s*(?:mo|month)\b", text, re.I)
+    annual = re.search(r"\b(?:annual|annually|yearly|per year|a year)\b|/\s*(?:yr|year)\b", text, re.I)
+    return "monthly" if monthly and not annual else "annual" if annual and not monthly else "unknown"
+
+
+def amount_currency(text, start, end):
+    before, after = text[max(0, start - 12):start], text[end:end + 12]
+    if re.search(r"(?:[$€£]|\b(?:usd|eur|gbp|aud|cad))\s*$", before, re.I) or re.match(
+            r"\s*(?:usd|eur|gbp|aud|cad|dollars?|euros?|pounds?)\b", after, re.I):
+        return "other"
+    if re.search(r"\b(?:inr|rs)\.?\s*$|\u20b9\s*$", before, re.I) or re.match(
+            r"\s*(?:inr|rupees?)\b", after, re.I):
+        return "INR"
+    return "unspecified"
+
 
 @lru_cache(maxsize=1)
 def language():
+    if os.environ.get("INSURANCE_ENTITY_BACKEND") == "regex":
+        return None, None
     try:
         import spacy
         pipeline = spacy.blank("en")
@@ -78,11 +97,11 @@ def extract(text):
         if kind == "unknown" and not match.group("unit") and not re.search(r"\b(?:inr|rs)\.?\s*$|\u20b9\s*$", text[:match.start()], re.I):
             continue
         local = text[left:right] if kind == "premium_budget" else ""
-        period = "monthly" if re.search(r"\b(?:monthly|per month|a month)\b", local, re.I) else \
-                 "annual" if re.search(r"\b(?:annual|annually|yearly|per year|a year)\b", local, re.I) else "unknown"
-        currency = "INR" if re.search(r"\b(?:inr|rs)\.?\s*$|\u20b9\s*$", text[max(0, match.start()-8):match.start()], re.I) else "unspecified"
+        period = payment_period(local)
+        currency = amount_currency(text, match.start(), match.end())
         amounts.append({"value": value, "kind": kind, "period": period, "currency": currency,
                         "text": match.group(), "start": match.start(), "end": match.end()})
     return {"needs": needs, "age": age, "amounts": amounts,
             "entities": spans, "extractor_error": error,
-            "extractor": "spaCy EntityRuler + regex (no trained NER)" if pipeline else "Regex rules (spaCy unavailable)"}
+            "extractor": ("spaCy EntityRuler + regex (no trained NER)" if pipeline else
+                          "Regex rules (spaCy unavailable)" if error else "Regex rules")}

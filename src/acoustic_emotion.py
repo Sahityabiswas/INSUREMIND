@@ -11,6 +11,7 @@ from .understanding import ASSETS, config, ort_session
 
 LABELS = {"neu": "NEUTRAL", "hap": "HAPPY", "ang": "ANGRY", "sad": "SAD"}
 _LOAD_LOCK = threading.Lock()
+_LIVE_SLOT = threading.Lock()
 
 
 class AcousticEmotion:
@@ -51,12 +52,25 @@ def _model():
     return AcousticEmotion()
 
 
-def analyze_audio(path):
+def analyze_audio(path, *, deadline_seconds=None):
     cfg = config()["acoustic"]
     if not cfg["enabled"]:
         return {"status": "disabled", "source": "audio_waveform"}
     try:
+        started = time.perf_counter()
         pcm, duration = read_wav(path)
+        if deadline_seconds is not None:
+            remaining = deadline_seconds - (time.perf_counter() - started)
+            if remaining <= 0:
+                return _skipped("skipped_deadline")
+            return _bounded_prediction(pcm, duration, remaining)
+        return _predict(pcm, duration, cfg)
+    except Exception as exc:
+        return _unavailable(exc)
+
+
+def _predict(pcm, duration, cfg):
+    try:
         level = np.sqrt(np.mean((np.frombuffer(pcm, dtype="<i2").astype(float) / 32768.0) ** 2))
         if duration < cfg["min_seconds"] or level < 0.001:
             return {"status": "insufficient_audio", "source": "audio_waveform", "audio_seconds": duration}
@@ -64,6 +78,35 @@ def analyze_audio(path):
             model = _model()
         return model.predict(pcm, duration)
     except Exception as exc:
-        # Acoustic failure must be visible but must not discard a usable transcript or stop request.
-        return {"status": "unavailable", "source": "audio_waveform", "error": str(exc),
-                "used_for_policy": False}
+        return _unavailable(exc)
+
+
+def _skipped(status):
+    return {"status": status, "source": "audio_waveform", "used_for_policy": False}
+
+
+def _unavailable(exc):
+    return {**_skipped("unavailable"), "error": str(exc)}
+
+
+def _bounded_prediction(pcm, duration, remaining):
+    if not _LIVE_SLOT.acquire(blocking=False):
+        return _skipped("skipped_busy")
+    finished = threading.Event()
+    result = {}
+
+    def analyze():
+        try:
+            result.update(_predict(pcm, duration, config()["acoustic"]))
+        finally:
+            _LIVE_SLOT.release()
+            finished.set()
+
+    try:
+        threading.Thread(target=analyze, name="voice-tone", daemon=True).start()
+    except RuntimeError:
+        _LIVE_SLOT.release()
+        raise
+    if not finished.wait(remaining):
+        return _skipped("skipped_deadline")
+    return result or _skipped("unavailable")

@@ -1,6 +1,7 @@
-"""Explicit, optional one-question intake around the learned conversational policy."""
+"""Explicit buyer requests around the learned conversational policy."""
 import re
 
+from .entities import AMOUNT, amount_currency, numeric_value, payment_period
 from .nlp import live_cues
 
 FIELDS = ("need", "age", "coverage", "existing", "budget")
@@ -20,12 +21,125 @@ QUESTION_GUIDANCE = {
     "existing_policy_terms": "Explain that the buyer's current policy terms determine the answer. Ask them to check the relevant written term without assuming what their policy covers.",
 }
 
+NEGOTIATION_TASKS = {
+    "clarify_price_priority", "keep_cover", "compare_lower_cover", "budget_ceiling", "compare_external_offer",
+}
+PRICE_OBJECTION = re.compile(
+    r"\b(?:too (?:expensive|pricey)|(?:costs?|that's|this is|it's) too much(?! cover(?:age)?)"
+    r"|can't afford|cannot afford|over (?:my|our) budget|(?:price|premium) (?:is )?too high)\b"
+)
+PRICE_CONCESSION = re.compile(
+    r"\b(?:lower (?:the )?premiums?|(?:something|anything) cheaper|cheaper (?:plans?|options?)"
+    r"|better price|(?:any|a) discount)\b"
+)
+LOWER_COVER = r"(?:less|lower|smaller|reduced)\s+(?:cover(?:age)?|sum insured)"
+TRADE_OFF_QUESTION = r"\b(?:give up|lose|sacrifice|change|difference|compare|side by side|what if|show me)\b"
+
+
+def spending_ceiling(text, pending=None, previous_question=None, *, include_span=False):
+    """Recognize a buyer's spending limit without interpreting a request for a quote as one."""
+    text = text.replace("’", "'")
+    period = payment_period(text)
+    if pending and pending["period"] == "unknown" and re.fullmatch(
+            r"\s*(?:it's |it is |make that )?(?:monthly|per month|a month|annual|annually|yearly|per year|a year)[.!]?\s*", text, re.I):
+        return {**pending, "period": period}
+    prefix = re.search(
+        r"\b(?:(?:i|we) can (?:only )?(?:spend|pay|afford)|(?:i|we) (?:can't|cannot) "
+        r"(?:spend|pay|afford) (?:more than|over)|(?:my|our) "
+        r"(?:(?:monthly|annual|yearly) )?(?:premium )?(?:budget|limit|ceiling|max(?:imum)?) (?:is|of)"
+        r"|(?:stay|keep (?:it|the premium)) (?:under|below|within))\s+"
+        r"(?:up to |at most |no more than |a maximum of |under |around )?(?:\u20b9|rs\.?|inr|[$€£]|usd|eur|gbp)?\s*",
+        text, re.I,
+    )
+    match = AMOUNT.match(text, prefix.end()) if prefix else None
+    if match and re.search(r"\b(?:if|suppose|imagine)\b[^.!?]*$", text[:prefix.start()], re.I):
+        return None
+    correction = pending and period != "unknown" and re.match(r"\s*(?:make that|actually)[, ]+", text, re.I)
+    if not match and (previous_question == "budget" or correction):
+        first = re.match(r"\s*(?:(?:make that|actually)[, ]+|up to |at most )?(?:\u20b9|rs\.?|inr|[$€£]|usd|eur|gbp)?\s*", text, re.I)
+        answer = AMOUNT.match(text, first.end())
+        if answer and (not text[answer.end():].strip(" .!") or period != "unknown") and "?" not in text:
+            match = answer
+    if not match or not 0 < (value := numeric_value(match)) <= 10 ** 12:
+        return None
+    local_period = payment_period(text[prefix.start() if prefix and prefix.end() == match.start() else match.start():])
+    result = {"value": value, "kind": "premium_budget", "period": local_period,
+              "currency": amount_currency(text, match.start(), match.end()), "text": match.group().strip()}
+    if include_span:
+        result.update(start=match.start(), end=match.end())
+    return result
+
+
+def asked_question(task, text, reference_question=None):
+    """Record the type of question the buyer actually received."""
+    if "?" not in text:
+        return None
+    if reference_question:
+        return reference_question
+    if task and task.startswith("discovery_"):
+        return task.removeprefix("discovery_")
+    known = {"clarify_need": "need", "clarify_amount": "amount_kind", "clarify_price_priority": "price_priority",
+             "compare_external_offer": "other_quote", "guided_review": "review"}
+    if task in known:
+        return known[task]
+    question = " ".join(text.lower().rsplit("?", 1)[0].split())
+    for field, pattern in (
+        ("payment_period", r"monthly or annual"),
+        ("budget", r"budget|premium limit|can you spend"),
+        ("age", r"your age|how old|age range"),
+        ("existing", r"(?:already|current|existing).{0,25}(?:policy|cover)"),
+        ("coverage", r"(?:how much|what amount of|total).{0,30}cover"),
+    ):
+        if re.search(pattern, question):
+            return field
+    return "other"
+
+
+def negotiation_step(text, cues, question, priority, ceiling, *, awaiting_priority=False):
+    """Choose one response to the buyer's current negotiation move."""
+    text = text.lower().strip().replace("’", "'")
+    outside_offer = re.search(
+        r"\b(?:another|other|different|competing) (?:insurer|provider|company|quote|offer)\b"
+        r"|\bcompetitor(?:'s)?\b|\btheir (?:quote|offer|premium)\b|\bthey (?:offered|quoted)\b", text
+    )
+    match_request = re.search(r"\b(?:match|beat) (?:that (?:quote|offer|price)|their (?:quote|offer|price))\b", text)
+    if match_request or (outside_offer and re.search(r"\b(?:offer(?:ed|s)?|quot(?:e|ed|es)|match|beat|compare)\b", text)):
+        return "compare_external_offer", None
+    keep_cover = re.search(
+        r"\b(?:keep|maintain) (?:(?:my|our|the|this) )?(?:same |current |existing )?"
+        r"(?:(?:\u20b9|rs\.?\s*)?\d[\d,.]*\s*(?:lakhs?|crores?)\s+(?:of )?)?cover(?:age)?\b"
+        r"|\bwithout (?:cutting|reducing|changing)(?: (?:my|our|the))? cover(?:age)?\b", text
+    )
+    if re.search(TRADE_OFF_QUESTION, text) and (
+            re.search(LOWER_COVER, text) or re.search(r"\b(?:give up|lose|sacrifice)\b.{0,65}\bcover(?:age)?\b", text)):
+        return "compare_lower_cover", "keep_cover" if keep_cover else None
+    short_keep = awaiting_priority and re.fullmatch(
+        r"(?:the )?(?:(?:same|current|existing|full) )?cover(?:age)?(?:,? please)?[.!]?", text
+    )
+    if keep_cover or short_keep:
+        return "keep_cover", "keep_cover"
+    short_spend = awaiting_priority and re.fullmatch(
+        r"(?:lower (?:premium|cost|payment)s?|(?:spend|pay) less|(?:a )?cheaper (?:plan|option))"
+        r"(?:,? please)?[.!]?", text
+    )
+    if short_spend or re.search(rf"\b(?:i|we) (?:can|would) (?:accept|consider|take) {LOWER_COVER}\b"
+                 r"|\b(?:i'd|we'd|i would|we would) rather (?:spend|pay) less\b", text):
+        return "compare_lower_cover", "explore_lower_cover"
+    if ceiling and question is None:
+        return "budget_ceiling", None
+    concession = question in (None, "coverage_details") and PRICE_CONCESSION.search(text)
+    if not cues["payment_question"] and (concession or (not question and PRICE_OBJECTION.search(text))):
+        return {"keep_cover": "keep_cover", "explore_lower_cover": "compare_lower_cover"}.get(
+            priority, "clarify_price_priority"
+        ), None
+    return None, None
+
 
 def buyer_question(text):
     text = text.lower().replace("’", "'")
     if "?" not in text and not re.search(r"\b(?:can you|could you|would you|how (?:does|should|do|can)|what|explain|tell me|show me|compare)\b", text):
         return None
-    if re.search(r"\b(?:compare|difference between|side by side)\b", text):
+    if re.search(r"\b(?:compare|difference between|side by side)\b|\b(?:what if|how about)\b.{0,45}\bcover(?:age)?\b", text):
         return "compare_options"
     if re.search(r"\b(?:my|our) (?:(?:current|existing|health|life|family) )*(?:policy|plan|insurance)\b", text) and re.search(r"\b(?:waiting period|exclusions?|cover(?:age|s|ed)?)\b", text):
         return "existing_policy_terms"

@@ -126,7 +126,7 @@ def test_review_keeps_audio_estimate_with_corrected_transcript(tmp_path, monkeyp
     from demo_server import SessionStore
     from src import acoustic_emotion
     audio = {"status": "uncertain", "label": "SAD", "source": "audio_waveform"}
-    monkeypatch.setattr(acoustic_emotion, "analyze_audio", lambda path: audio)
+    monkeypatch.setattr(acoustic_emotion, "analyze_audio", lambda path, **kwargs: audio)
     class ASR:
         def transcribe(self, path):
             return Transcript("bad words", "bad words", .6, 1, .1, "test")

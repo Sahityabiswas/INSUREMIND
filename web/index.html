@@ -20,6 +20,7 @@
     <nav class="navigation" aria-label="Workspace views">
       <button class="nav-button active" data-view="conversation" aria-current="page"><i data-lucide="messages-square"></i><span>Conversation</span></button>
       <button class="nav-button" data-view="catalogue"><i data-lucide="layers"></i><span>Catalogue</span></button>
+      <button class="nav-button" data-view="advisor"><i data-lucide="clipboard-list"></i><span>Advisor</span></button>
       <button class="nav-button" data-view="results"><i data-lucide="chart-no-axes-combined"></i><span>Results</span></button>
     </nav>
     <div class="top-actions">
@@ -31,7 +32,7 @@
 
   <div class="workspace-bar">
     <div><span class="workspace-label">Agent workspace</span><span class="separator">/</span><span id="session-label">New session</span></div>
-    <span class="research-label"><i data-lucide="flask-conical"></i>Synthetic products. No policy sales.</span>
+    <span class="research-label"><i data-lucide="flask-conical"></i>Research workspace · Advisor review</span>
   </div>
 
   <div class="mobile-panels" aria-label="Conversation panels">
@@ -64,7 +65,7 @@
         <button class="scenario" data-scenario="price"><i data-lucide="wallet"></i><span><strong>Price concern</strong><small>29 years / Low budget</small></span><i data-lucide="chevron-right"></i></button>
         <button class="scenario" data-scenario="rejection"><i data-lucide="hand"></i><span><strong>Respectful exit</strong><small>Explicit rejection</small></span><i data-lucide="chevron-right"></i></button>
       </section>
-      <div class="checkpoint-note"><i data-lucide="database"></i><div><strong id="checkpoint-name">Voice-trained PPO</strong><span id="checkpoint-path">Checking artifacts</span><span>94 state features / 16 actions</span></div></div>
+      <div class="checkpoint-note"><i data-lucide="database"></i><div><strong id="checkpoint-name">Voice-trained PPO</strong><span id="checkpoint-path">Checking artifacts</span></div></div>
     </aside>
 
     <main class="main-panel">
@@ -72,7 +73,7 @@
         <div class="conversation-heading"><div><span class="eyebrow" id="pipeline-label">VOICE-TRAINED AGENT</span><h1>Conversation</h1></div><div class="conversation-meta"><span id="engine-label" class="tag">PPO + Hybrid</span><span id="turn-count">0 turns</span></div></div>
         <div class="stage-strip" aria-label="Conversation stage"><span data-stage="greeting" class="current"><span>1</span>Greeting</span><i data-lucide="chevron-right"></i><span data-stage="discovery"><span>2</span>Discovery</span><i data-lucide="chevron-right"></i><span data-stage="evaluation"><span>3</span>Review</span><i data-lucide="chevron-right"></i><span data-stage="commitment"><span>4</span>Interest</span><i data-lucide="chevron-right"></i><span data-stage="closed"><span>5</span>Closed</span></div>
         <div class="chat-log" id="chat-log" role="log" aria-label="Chat messages" aria-live="polite">
-          <div class="empty-chat" id="empty-chat"><span class="empty-symbol"><i data-lucide="messages-square"></i></span><h2>New conversation</h2><p id="empty-profile">Family-oriented buyer / Age 35</p><div class="starter-messages"><button data-message="I need health insurance for my family.">I need health insurance for my family.<i data-lucide="arrow-up-right"></i></button><button data-message="What does the policy cover?">What does the policy cover?<i data-lucide="arrow-up-right"></i></button></div></div>
+          <div class="empty-chat" id="empty-chat"><span class="empty-symbol"><i data-lucide="messages-square"></i></span><h2>New conversation</h2><p id="empty-profile">Family-oriented buyer / Age 35</p><div class="starter-messages"><button data-message="I need health insurance for my family.">I need health insurance for my family.<i data-lucide="arrow-up-right"></i></button><button data-message="Show me published premiums for family health insurance. We are 2 adults and 1 child in Kolkata. The eldest adult is 35. The child is 8. We need 10 lakh cover and our budget is ₹2,000/month.">Compare published health premiums<i data-lucide="arrow-up-right"></i></button></div></div>
         </div>
         <div class="error-banner" id="error-banner" role="alert" hidden><i data-lucide="circle-alert"></i><span id="error-text"></span><button id="retry-message" class="text-button" hidden>Retry</button><button id="dismiss-error" class="icon-button" aria-label="Dismiss error"><i data-lucide="x"></i></button></div>
         <div class="conversation-closed" id="conversation-closed" hidden><i data-lucide="check-check"></i><span>Conversation ended. Buyer rejection respected.</span><button id="restart" class="text-button">New session</button></div>
@@ -81,11 +82,13 @@
             <span id="speech-status" role="status">Checking speech</span>
             <label class="checkbox-label"><input id="review-transcript" type="checkbox">Review speech</label>
             <label class="checkbox-label" title="Automatically speak responses to voice input"><input id="auto-speak" type="checkbox" checked>Spoken replies</label>
+            <label class="checkbox-label" title="Send after you pause speaking"><input id="auto-finish-speech" type="checkbox" checked>Stop on pause</label>
+            <button id="interrupt-speech" class="text-button" type="button" hidden><i data-lucide="mic"></i>Interrupt and speak</button>
             <button id="stop-playback" class="icon-button" type="button" aria-label="Stop playback" data-tooltip="Stop playback" hidden><i data-lucide="volume-x"></i></button>
           </div>
           <div id="recording-strip" class="recording-strip" hidden><span class="recording-dot"></span><span id="recording-status">Microphone permission</span><meter id="mic-level" min="0" max="1" value="0" aria-label="Microphone level"></meter><button id="cancel-recording" class="icon-button" type="button" aria-label="Discard recording" data-tooltip="Discard recording"><i data-lucide="x"></i></button></div>
           <div id="voice-feedback" class="voice-feedback" role="status" hidden></div>
-          <div id="transcript-review" class="transcript-review" hidden><i data-lucide="file-pen-line"></i><span id="transcript-review-label">Transcript awaiting confirmation</span><button id="discard-transcript" class="icon-button" type="button" aria-label="Discard transcript" data-tooltip="Discard transcript"><i data-lucide="x"></i></button></div>
+          <div id="transcript-review" class="transcript-review" hidden><i data-lucide="file-pen-line"></i><span id="transcript-review-label" role="status">Transcript awaiting confirmation</span><button id="play-voice-question" class="icon-button" type="button" aria-label="Play confirmation question" hidden><i data-lucide="volume-2"></i></button><button id="discard-transcript" class="icon-button" type="button" aria-label="Discard transcript" data-tooltip="Discard transcript"><i data-lucide="x"></i></button></div>
           <div class="quick-replies" id="quick-replies"><button data-message="I already have a 5 lakh policy.">Already insured</button><button data-message="The premium is too expensive.">Price concern</button><button data-message="What are the exclusions?">Exclusions</button><button data-message="No, I am not interested. Please stop.">Not interested</button></div>
           <form class="composer" id="message-form"><label class="sr-only" for="message">Buyer message</label><textarea id="message" rows="2" maxlength="2000" placeholder="Write the buyer's message..." required></textarea><div class="composer-toolbar"><span class="composer-role"><i data-lucide="user-round"></i>Buyer<span id="character-count">0 / 2000</span></span><div class="composer-actions"><input id="audio-file" type="file" accept=".wav,audio/wav" hidden><button id="upload-audio" class="icon-button" type="button" aria-label="Upload buyer WAV" data-tooltip="Upload 16 kHz mono PCM WAV"><i data-lucide="file-audio"></i></button><button id="record" class="icon-button" type="button" aria-label="Record buyer voice" data-tooltip="Record buyer voice"><i data-lucide="mic"></i></button><button id="send" class="send-button" type="submit" aria-label="Send buyer message" data-tooltip="Send message" disabled><i data-lucide="arrow-up"></i></button></div></div></form>
           <div class="composer-status"><span id="response-status" role="status" aria-live="polite"><span class="status-dot"></span>Ready</span><span>Research only / Not insurance advice</span></div>
@@ -93,10 +96,85 @@
       </section>
 
       <section id="catalogue-view" class="view data-view" hidden>
-        <div class="data-heading"><div><span class="eyebrow">SYNTHETIC RECORDS</span><h1>Product catalogue</h1></div><span class="tag" id="product-count">8 products</span></div>
+        <div class="data-heading"><div><h1>Product catalogue</h1></div><span class="tag" id="product-count"></span></div>
         <div class="catalogue-filters"><label>Coverage need<select id="catalogue-need"><option value="GENERAL_FINANCIAL_PROTECTION">All protection needs</option><option value="FAMILY_HEALTH">Family health</option><option value="INDIVIDUAL_HEALTH">Individual health</option><option value="LIFE_PROTECTION">Life protection</option><option value="RETIREMENT">Retirement</option><option value="ACCIDENT_PROTECTION">Accident protection</option><option value="CRITICAL_ILLNESS">Critical illness</option><option value="CHILD_PROTECTION">Child protection</option><option value="INCOME_PROTECTION">Income protection</option></select></label><label class="checkbox-label"><input id="eligible-only" type="checkbox">Profile matches only</label></div>
         <div class="catalogue-summary" id="catalogue-summary"></div><div id="product-grid" class="product-grid"></div>
-        <p class="data-disclaimer">Synthetic catalogue for research. Premiums are budget bands, not real quotes.</p>
+        <p class="data-disclaimer">Simulated products use premium bands. Published insurer rates are reference prices before applicable adjustments.</p>
+        <section id="insurer-plan" class="reference-plan" aria-label="Published health insurance reference" hidden></section>
+      </section>
+
+      <section id="advisor-view" class="view data-view" hidden aria-labelledby="advisor-title">
+        <div class="data-heading"><div><h1 id="advisor-title">Quotes and advisor handoff</h1></div></div>
+        <p class="voice-feedback" id="advisor-feedback" role="status" hidden></p>
+        <section class="reference-plan">
+          <h2>Buyer’s confirmed limits</h2>
+          <dl id="advisor-buyer"></dl>
+        </section>
+        <section id="sandbox-insurer" class="reference-plan" aria-labelledby="sandbox-title" hidden>
+          <h2 id="sandbox-title">Sandbox insurer</h2>
+          <p>Get a fictional family-health quote and try the application process.</p>
+          <p id="sandbox-quote-guidance" role="status"></p>
+          <button id="sandbox-quote-request" class="button primary" type="button" disabled>Get sandbox quotes</button>
+          <form id="sandbox-application-form" class="advisor-form" hidden>
+            <h3>Confirm the sandbox application</h3>
+            <label>Quote to apply for<select name="quote_id" required></select></label>
+            <dl id="sandbox-application-terms"></dl>
+            <label class="checkbox-label">
+              <input name="consent" type="checkbox" required>
+              The buyer reviewed this quote and agreed to submit the sandbox application
+            </label>
+            <button class="button primary" type="submit" disabled>Submit sandbox application</button>
+          </form>
+          <div id="sandbox-application" hidden>
+            <h3>Application status</h3>
+            <dl id="sandbox-application-status" aria-live="polite"></dl>
+            <button id="sandbox-review" class="button secondary" type="button" hidden>Simulate insurer review</button>
+          </div>
+        </section>
+        <div class="advisor-intake">
+          <details class="reference-plan" open>
+            <summary>Add a written quote</summary>
+            <form id="written-quote-form" class="advisor-form">
+              <p>Use the figures on the insurer or broker’s written quote. The advisor will verify its source.</p>
+              <div class="advisor-fields">
+                <label>Insurer<input name="insurer" required maxlength="90"></label>
+                <label>Plan<input name="plan" required maxlength="90"></label>
+                <label>Quote ID<input name="quote_id" required maxlength="60"></label>
+                <label>Expiry date<input name="expires_on" type="date" required></label>
+                <label>Sum insured (₹)<input name="cover_inr" type="number" min="1" max="100000000" step="0.01" required></label>
+                <label>Total first-year premium (₹)<input name="annual_inr" type="number" min="1" max="100000000" step="0.01" required></label>
+                <label>Highest documented monthly payment (₹)<input name="monthly_inr" type="number" min="1" max="100000000" step="0.01"></label>
+                <label>Underwriting status<select name="underwriting"><option value="pending">Pending</option><option value="conditional">Conditional</option><option value="confirmed">Confirmed on the quote</option></select></label>
+              </div>
+              <label>Written quote reference<input name="document" required maxlength="160" placeholder="Document title or reference"></label>
+              <label>Outstanding conditions<input name="conditions" maxlength="320" placeholder="Record general conditions without medical details"></label>
+              <label class="checkbox-label"><input name="profile_checked" type="checkbox"> I checked that this quote is for the buyer’s household</label>
+              <details class="advisor-term-details"><summary>Documented quote terms</summary><div id="quote-term-fields"></div></details>
+              <button class="button primary" type="submit">Save written quote</button>
+            </form>
+          </details>
+          <details class="reference-plan">
+            <summary>Add existing policy terms</summary>
+            <form id="existing-policy-form" class="advisor-form">
+              <label>Current policy document<input name="document" required maxlength="160" placeholder="Document title or version"></label>
+              <p>Use the page or clause shown on the policy. Leave unknown terms blank.</p>
+              <div id="existing-term-fields"></div>
+              <button class="button primary" type="submit">Save existing policy terms</button>
+            </form>
+          </details>
+        </div>
+        <section>
+          <h2 id="advisor-quotes-title">Quote comparison</h2>
+          <div id="advisor-quotes" aria-labelledby="advisor-quotes-title"></div>
+        </section>
+        <section class="reference-plan">
+          <h2>Advisor handoff</h2>
+          <p>Download the buyer’s limits, entered quotes and policy evidence for the advisor.</p>
+          <form id="advisor-handoff-form" class="advisor-form">
+            <label class="checkbox-label"><input name="consent" type="checkbox" required> The buyer gave permission to prepare this handoff</label>
+            <button class="button primary" type="submit" disabled>Download handoff</button>
+          </form>
+        </section>
       </section>
 
       <section id="results-view" class="view data-view" hidden>
@@ -136,6 +214,6 @@
       <button id="mobile-connect-button" class="button primary" type="submit">Connect</button>
     </form>
   </dialog>
-  <dialog id="reset-dialog"><div class="dialog-icon"><i data-lucide="rotate-ccw"></i></div><h2>Start a new session?</h2><p>The current conversation will be replaced. Export it first to keep a record.</p><div class="dialog-actions"><button id="cancel-reset" class="button secondary">Cancel</button><button id="confirm-reset" class="button primary">New session</button></div></dialog>
+  <dialog id="reset-dialog"><div class="dialog-icon"><i data-lucide="rotate-ccw"></i></div><h2>Start a new session?</h2><p>A new session replaces the current conversation and quote workspace. Export the records you need first.</p><div class="dialog-actions"><button id="cancel-reset" class="button secondary">Cancel</button><button id="confirm-reset" class="button primary">New session</button></div></dialog>
 </body>
 </html>

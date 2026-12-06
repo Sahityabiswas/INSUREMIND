@@ -8,7 +8,10 @@ const url = process.env.DEMO_URL || "http://127.0.0.1:8765";
 const artifacts = path.resolve(__dirname, "../.runtime");
 
 async function main() {
-  const voiceWav = process.env.DEMO_VOICE_WAV || path.join(artifacts, "speech/validation/clean-0.wav");
+  let voiceWav = process.env.DEMO_VOICE_WAV || path.join(artifacts, "speech/validation/clean-0.wav");
+  if (process.env.DEMO_VOICE_TURNS_ONLY === "1") {
+    voiceWav = require("./voice_turns_browser.cjs").captureFixture(voiceWav, artifacts);
+  }
   const browser = await chromium.launch({headless: true, channel: "msedge", args: ["--mute-audio",
     "--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream", `--use-file-for-fake-audio-capture=${voiceWav}`]});
   const context = await browser.newContext({viewport: {width: 1440, height: 900}, acceptDownloads: true});
@@ -51,6 +54,142 @@ async function main() {
     }
     await page.waitForFunction(() => !document.querySelector("#message").disabled);
   }
+  async function checkPublishedRates() {
+    await page.locator("[data-view='catalogue'].nav-button").click();
+    await page.locator("#catalogue-need").selectOption("FAMILY_HEALTH");
+    await page.locator("#insurer-plan").waitFor({state: "visible"});
+    assert((await page.locator("#insurer-plan").textContent()).includes("Bronze+, Silver+"));
+    assert.strictEqual(await page.locator("#insurer-plan").getByRole("link", {name: "Policy wording"}).count(), 1);
+    await page.locator("[data-view='conversation'].nav-button").click();
+    const realScenario = page.getByRole("button", {name: "Compare published health premiums"});
+    const published = await send(await realScenario.getAttribute("data-message"), 90000);
+    assert.deepStrictEqual(published.response.facts.map((plan) => plan.annual_base_premium), [23500, 24647]);
+    assert((await page.locator(".message-source").allTextContents()).includes("Insurer reference"));
+    assert((await page.locator("#buyer-state").textContent()).includes("Confirmed premium limit"));
+    await page.setViewportSize({width: 390, height: 844});
+    const narrower = await send("What if I chose 5 lakh cover?", 60000);
+    assert.strictEqual(narrower.response.state.coverage_target, 1000000);
+    assert.strictEqual(narrower.response.facts[1].coverage_amount, 500000);
+    await noOverflow();
+    await page.setViewportSize({width: 1440, height: 900});
+    await reset();
+    console.log("PASS published health plan and buyer constraints at desktop and mobile widths");
+  }
+  async function checkAdvisorWorkflow(testQuotePPO = false) {
+    await send("I need family health insurance. We are 2 adults and 1 child in Kolkata. The eldest adult is 35. The child is 8. We need 10 lakh cover and our budget is INR 2000/month.", 90000);
+    await page.locator("[data-view=advisor].nav-button").click();
+    await page.locator("#advisor-quotes .no-products").waitFor();
+    const quoteForm = page.locator("#written-quote-form");
+    for (const [field, value] of Object.entries({insurer: "Example Insurer", plan: "Family Cover", quote_id: "EX-101",
+      expires_on: "2099-01-01", cover_inr: "1000000", annual_inr: "22800", monthly_inr: "1900", document: "Example quote v1"})) {
+      await quoteForm.locator("[name=" + field + "]").fill(value);
+    }
+    await quoteForm.locator("[name=underwriting]").selectOption("confirmed");
+    await quoteForm.locator("[name=profile_checked]").check();
+    await quoteForm.getByText("Documented quote terms", {exact: true}).click();
+    await quoteForm.locator("[name=copay_value]").fill("20");
+    await quoteForm.locator("[name=copay_clause]").fill("Quote §3");
+    await quoteForm.getByRole("button", {name: "Save written quote"}).click();
+    await page.getByText("Matches stated limits", {exact: true}).waitFor();
+    if (testQuotePPO) {
+      await page.locator("[data-view=conversation].nav-button").click();
+      const price = await send("That's too expensive.");
+      assert.equal(price.response.decision_source, "negotiation_ppo");
+      assert.equal(price.response.negotiation_move, "explain_quote");
+      assert(Object.keys(price.response.allowed_negotiation_moves).length > 1);
+      assert(price.response.text.includes("1,900") && price.response.validation.ok);
+      assert((await page.locator("#runtime-trace").textContent()).includes("Allowed moves"));
+      await noOverflow();
+      await page.locator("[data-view=advisor].nav-button").click();
+    }
+
+    await page.setViewportSize({width: 390, height: 844});
+    await page.getByText("Add existing policy terms", {exact: true}).click();
+    const policyForm = page.locator("#existing-policy-form");
+    await policyForm.locator("[name=document]").fill("Current policy v2");
+    await policyForm.locator("[name=copay_value]").fill("0");
+    await policyForm.locator("[name=copay_clause]").fill("Policy §7");
+    await policyForm.getByRole("button", {name: "Save existing policy terms"}).click();
+    await page.getByText("Policy differences and source clauses", {exact: true}).click();
+    assert((await page.locator(".advisor-quote").textContent()).includes("Policy §7"));
+    await noOverflow();
+
+    const handoff = page.locator("#advisor-handoff-form");
+    assert(await handoff.getByRole("button").isDisabled());
+    await handoff.locator("[name=consent]").check();
+    const download = page.waitForEvent("download");
+    await handoff.getByRole("button").click();
+    const text = fs.readFileSync(await (await download).path(), "utf8");
+    assert(text.includes("EX-101") && text.includes("Policy §7") && text.includes("Quote §3"));
+    assert(text.includes("eldest adult age 35") && !text.includes("We are 2 adults"));
+    await page.locator("[data-view=conversation].nav-button").click();
+    const reply = await send("Please compare my saved quotes.", 60000);
+    assert.strictEqual(reply.response.decision_source, "written_quotes");
+    assert(reply.response.validation.ok && reply.response.text.includes("1,900"));
+    const gaps = await send("Can you show the coverage gaps?", 60000);
+    assert(gaps.response.validation.ok && gaps.response.text.includes("Policy §7") && gaps.response.text.includes("Quote §3"));
+    if (testQuotePPO) {
+      const objection = await send("The premium is too high.");
+      assert.equal(objection.response.decision_source, "negotiation_ppo");
+      assert.equal(objection.response.state.coverage_target, 1000000);
+      assert.equal(objection.response.state.premium_budget.value, 2000);
+      await page.locator(".mobile-panels [data-panel='inspector']").click();
+      assert((await page.locator("#runtime-trace").textContent()).includes("Negotiation move"));
+      await noOverflow();
+      await page.locator(".mobile-panels [data-panel='chat']").click();
+    }
+    await page.setViewportSize({width: 1440, height: 900});
+    await reset();
+    console.log("PASS written quote, policy evidence, buyer permission and advisor export at desktop and mobile widths");
+  }
+  async function checkSandboxSales() {
+    await send("I need family health insurance with coverage of 10 lakh. We are 2 adults and 1 child. The eldest adult is 35. Our budget is INR 2000/month.");
+    await page.locator("[data-view=advisor].nav-button").click();
+    const sandbox = page.locator("#sandbox-insurer");
+    await sandbox.waitFor();
+    assert(await page.locator("#sandbox-application-form").isHidden());
+    await sandbox.getByRole("button", {name: "Get sandbox quotes"}).click();
+    await page.getByText("Sandbox quotes are ready for review.", {exact: true}).waitFor();
+    assert.equal(await page.locator(".advisor-quote").count(), 2);
+    assert(await page.locator("#sandbox-application-form").isHidden());
+    await noOverflow();
+
+    await page.locator("[data-view=conversation].nav-button").click();
+    const quote = await send("Please compare the sandbox quotes.");
+    assert(quote.response.facts.length === 2 && quote.response.facts.every(fact => fact.source === "sandbox_quote"));
+    const question = await send("That's too expensive.");
+    assert.equal(question.response.asked_question, "price_barrier");
+    const concern = await send("The monthly payment is the issue.");
+    assert.equal(concern.response.state.sales_focus, "payment");
+    assert.equal(concern.response.decision_source, "negotiation_ppo");
+    const terms = await send("What is the deductible?");
+    assert.equal(terms.response.decision_reason, "review_term");
+    assert(terms.response.validation.ok);
+    assert.equal((await send("I understand the terms.")).response.decision_reason, "review_or_apply");
+    assert.equal((await send("I am ready to apply.")).response.decision_reason, "ready_for_confirmation");
+
+    await page.setViewportSize({width: 390, height: 844});
+    await page.getByRole("button", {name: "Open Advisor", exact: true}).last().click();
+    const form = page.locator("#sandbox-application-form");
+    await form.waitFor();
+    await noOverflow();
+    const submit = form.getByRole("button", {name: "Submit sandbox application"});
+    assert(await submit.isDisabled());
+    assert((await form.locator("#sandbox-application-terms").textContent()).includes("Exclusions"));
+    await form.locator("[name=consent]").check();
+    await form.locator("[name=quote_id]").selectOption({index: 1});
+    assert(await submit.isDisabled(), "Changing the quote must reset consent");
+    await form.locator("[name=consent]").check();
+    await submit.click();
+    await page.getByText("Application submitted", {exact: true}).waitFor();
+    assert((await sandbox.textContent()).includes("Quoted monthly installment"));
+    assert.equal(await page.getByText("Simulated policy issued", {exact: true}).count(), 0);
+    await sandbox.getByRole("button", {name: "Simulate insurer review"}).click();
+    await page.getByText("Simulated policy issued", {exact: true}).waitFor();
+    assert((await sandbox.textContent()).includes("SBP-"));
+    await noOverflow();
+    console.log("PASS sandbox quote, objection, quote-specific permission, submission and simulated issuance at desktop and mobile widths");
+  }
   function nextSpeech(timeout) {
     return page.waitForResponse((response) => response.url().endsWith("/speech"), {timeout}).catch((error) => error);
   }
@@ -72,6 +211,28 @@ async function main() {
     assert(await page.locator("#auto-speak").isChecked(), "Voice replies must be spoken by default");
     await screenshot("ui-desktop.png");
     console.log("PASS initial desktop UI and local assets");
+    if (process.env.DEMO_VOICE_TURNS_ONLY === "1") {
+      await page.locator("[data-pipeline='voice']").click();
+      await page.locator("[data-policy='rule']").click();
+      await page.locator("#nlp-backend").selectOption("nb");
+      await page.locator("[data-generator='template']").click();
+      await apply();
+      await require("./voice_turns_browser.cjs")(page);
+      return;
+    }
+    const quotePPO = process.env.DEMO_QUOTE_PPO_ONLY === "1";
+    const sandboxSales = process.env.DEMO_SANDBOX_SALES_ONLY === "1";
+    if (process.env.DEMO_REFERENCE_ONLY === "1" || process.env.DEMO_ADVISOR_ONLY === "1" || quotePPO || sandboxSales) {
+      await page.locator("[data-pipeline='text']").click();
+      await page.locator(quotePPO || sandboxSales ? "[data-policy='ppo']" : "[data-policy='rule']").click();
+      await page.locator("#nlp-backend").selectOption("nb");
+      await page.locator("[data-generator='template']").click();
+      await apply();
+      if (sandboxSales) await checkSandboxSales();
+      else if (process.env.DEMO_ADVISOR_ONLY === "1" || quotePPO) await checkAdvisorWorkflow(quotePPO);
+      else await checkPublishedRates();
+      return;
+    }
 
     await page.locator("[data-generator='hosted']").click();
     assert(/Hosted API|Ollama Cloud/.test(await page.locator("#model-status").textContent()));
@@ -146,6 +307,9 @@ async function main() {
     await page.locator("#eligible-only").check();
     await page.waitForFunction(() => document.querySelectorAll(".product").length === 1);
     assert((await page.locator("#product-grid").textContent()).includes("HLTH-5L"));
+    await page.locator("#insurer-plan").waitFor({state: "visible"});
+    assert((await page.locator("#insurer-plan").textContent()).includes("Bronze+, Silver+"));
+    assert.strictEqual(await page.locator("#insurer-plan").getByRole("link", {name: "Policy wording"}).count(), 1);
     await page.locator("#catalogue-need").selectOption("RETIREMENT");
     await page.locator(".no-products").waitFor();
     await page.locator("#eligible-only").uncheck();
@@ -158,9 +322,10 @@ async function main() {
     assert((await page.locator("#results-source").textContent()).includes("understanding_v1"));
     await screenshot("ui-transformer-results.png");
     await page.locator("#results-pipeline").selectOption("voice");
-    await page.waitForFunction(() => document.querySelectorAll("#results-table tr").length === 4);
-    assert((await page.locator("#results-table").textContent()).includes("6.33%"));
-    assert((await page.locator("#results-source").textContent()).includes("voice_v3_transformer"));
+    const voiceReport = await (await page.request.get(new URL("/api/results?pipeline=voice", url).href)).json();
+    await page.waitForFunction((rows) => document.querySelectorAll("#results-table tr").length === rows,
+      Object.keys(voiceReport.aggregate).length);
+    assert((await page.locator("#results-source").textContent()).includes(voiceReport.source));
     assert((await page.locator("#voice-metrics").textContent()).includes("4.67%"));
     assert(!(await page.locator("#text-chart").isVisible()));
     await screenshot("ui-voice-results.png");
@@ -183,6 +348,18 @@ async function main() {
     assert((await page.locator("#understanding").textContent()).includes("All objections"));
     await screenshot("ui-multilabel.png");
     await reset();
+    await send("I need family health insurance with coverage of 10 lakh.");
+    const pricePriority = await send("That is too expensive.");
+    assert.strictEqual(pricePriority.response.decision_reason, "clarify_price_priority");
+    const keepCoverage = await send("Same coverage, please.");
+    assert.strictEqual(keepCoverage.response.decision_reason, "keep_cover");
+    assert.strictEqual(keepCoverage.response.state.price_priority, "keep_cover");
+    const lowerCover = await send("What would I give up if I chose 5 lakh coverage?");
+    assert.strictEqual(lowerCover.response.decision_reason, "compare_lower_cover");
+    assert.strictEqual(lowerCover.response.state.coverage_target, 1000000);
+    assert((await page.locator("#runtime-trace").textContent()).includes("Negotiation step"));
+    await reset();
+    await checkPublishedRates();
     await page.locator("[data-generator='hybrid']").click();
     await apply();
     const amount = await send("around 250000");
@@ -216,6 +393,7 @@ async function main() {
 
     // Browser capture uses only the generated WAV supplied by Chromium's fake device.
     if (fs.existsSync(voiceWav)) {
+      await page.locator("#auto-finish-speech").uncheck();
       assert(!(await page.locator("#review-transcript").isChecked()));
       await page.evaluate(() => {
         window.__streams = [];

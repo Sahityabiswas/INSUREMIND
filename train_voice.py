@@ -13,7 +13,7 @@ import numpy as np
 from src import agents, ppo_numpy
 from src.common import ACTIONS, load_config
 from src.speech import ROOT, VoskASR, WindowsTTS, file_sha256
-from src.state_products import STATE_DIM
+from src.state_products import NEGOTIATION_STATE_DIM, STATE_DIM
 from src.voice_training import (SpeechInsuranceEnv, TranscriptChannel, evaluate_policy, load_predictor,
     prepare_corpus, read_jsonl, speech_metrics, train_nlp, write_json)
 
@@ -30,6 +30,8 @@ def main():
     cfg, base = load_config(args.config), load_config(args.base_config)
     settings = dict(cfg["training"])
     observable = settings.get("observable_dialogue", False)
+    negotiation_state = settings.get("negotiation_state", False)
+    observation_dim = NEGOTIATION_STATE_DIM if negotiation_state else STATE_DIM
     output, dataset = ROOT / settings["output_dir"], ROOT / settings["dataset_dir"]
     if not args.evaluate_only and not args.quick and (output / "run.json").is_file():
         parser.error("Completed experiment exists. Set new output_dir and dataset_dir in a copied config to preserve it.")
@@ -50,7 +52,7 @@ def main():
         tts = WindowsTTS(cfg["tts"]["voice"], cfg["tts"]["rate"])
         previous = ROOT / settings["reuse_manifest"] if settings.get("reuse_manifest") else None
         rows = prepare_corpus(dataset, asr, tts, settings["nlp_examples_per_split"], settings["speech_rates"],
-                              observable_dialogue=observable, reuse_manifest=previous)
+                              observable_dialogue=observable, reuse_manifest=previous, negotiation_state=negotiation_state)
     speech = {split: speech_metrics([r for r in rows if r["split"] == split]) for split in ("train", "val", "test")}
     write_json(output / "speech_metrics.json", speech)
     if args.prepare_only:
@@ -69,10 +71,12 @@ def main():
     if initial.exists():
         with initial.open("rb") as handle:
             weights = pickle.load(handle)["W"]
-    channels = {split: TranscriptChannel(rows, split, observable) for split in ("train", "test")}
+        if negotiation_state:
+            weights = np.pad(np.asarray(weights), ((0, observation_dim - STATE_DIM), (0, 0)))
+    channels = {split: TranscriptChannel(rows, split, observable, negotiation_state) for split in ("train", "test")}
     def environment(split):
         return SpeechInsuranceEnv(channels[split], predictor, base["reward"],
-                                  base["environment"]["max_turns"], cfg["asr"]["min_confidence"], observable)
+                                  base["environment"]["max_turns"], cfg["asr"]["min_confidence"], observable, negotiation_state)
     ppo_settings = dict(base["ppo"])
     ppo_settings.pop("total_timesteps", None)
     ppo_settings["lr"] = ppo_settings.pop("learning_rate")
@@ -84,7 +88,7 @@ def main():
     for index, seed in enumerate(settings["seeds"]):
         path = output / "checkpoints" / f"ppo_voice_seed_{seed}.npz"
         if args.evaluate_only:
-            model = ppo_numpy.load(str(path), STATE_DIM, len(ACTIONS))
+            model = ppo_numpy.load(str(path), observation_dim, len(ACTIONS))
             histories[str(seed)] = json.loads((output / f"training_seed_{seed}.json").read_text(encoding="utf-8"))
         else:
             print(f"Training voice PPO seed {seed}: {settings['total_timesteps']} steps", flush=True)
@@ -98,10 +102,13 @@ def main():
                                    "training_seconds": time.perf_counter() - start}
             write_json(output / f"training_seed_{seed}.json", histories[str(seed)])
         policies = {"voice_ppo": agents.ppo_policy(model), "rule": agents.rule_policy()}
+        def legacy_policy(checkpoint):
+            choose = agents.ppo_policy(checkpoint)
+            return lambda observation, mask, info: choose(observation[:STATE_DIM], mask, info)
         if baseline is not None:
-            policies["text_trained_ppo"] = agents.ppo_policy(baseline)
+            policies["text_trained_ppo"] = legacy_policy(baseline)
         if prior is not None:
-            policies["prior_voice_ppo"] = agents.ppo_policy(prior)
+            policies["prior_voice_ppo"] = legacy_policy(prior)
         for name, policy in policies.items():
             print(f"Evaluating {name}, seed {seed}", flush=True)
             transitions = []

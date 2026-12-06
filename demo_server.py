@@ -23,7 +23,10 @@ import uuid
 from src.common import NEEDS, PROFILES
 from src.conversation import ConversationSession
 from src.generation import GENERATORS, HostedClient, OllamaClient
+from src.negotiation_policy import QUOTE_STRATEGY_STATE_DIM
+from src.speech import TONE_DEADLINE_SECONDS
 from src.state_products import PRODUCTS, eligible
+from src.health_reference import PLAN
 from src.voice_runtime import voice_artifacts, voice_conversation
 from src.understanding import selected_backend, status as understanding_status
 
@@ -70,10 +73,12 @@ class DemoSession:
     history: list = field(default_factory=list)
     requests: dict = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
+    voice_draft_id: str | None = None
 
     def snapshot(self, identifier):
         return {"id": identifier, "settings": self.settings, "created": self.created,
-                "closed": self.engine.closed, "history": self.history}
+                "closed": self.engine.closed, "history": self.history,
+                "has_advisor_records": bool(self.engine.advisor.has_quotes or self.engine.advisor.current_policy or self.engine.sandbox.application)}
 
 
 class SessionStore:
@@ -114,6 +119,35 @@ class SessionStore:
             record.touched = time.monotonic()
         return record
 
+    def advisor_case(self, identifier, operation="review", data=None):
+        record = self.get(identifier)
+        if not record.lock.acquire(blocking=False):
+            raise APIError(409, "A response is still being generated for this session.")
+        try:
+            case = record.engine.advisor
+            sandbox = record.engine.sandbox
+            buyer = record.engine.advisor_context()
+            if operation != "review" and buyer["closed"]:
+                raise APIError(409, "The buyer ended this conversation.")
+            if operation == "quotes":
+                case.save_quote(data, buyer)
+            elif operation == "existing-policy":
+                case.save_policy(data)
+            elif operation == "advisor-handoff":
+                return case.handoff(buyer, data.get("consent"))
+            elif operation == "sandbox-quotes":
+                sandbox.request_quotes(buyer)
+            elif operation == "sandbox-applications":
+                sandbox.submit(buyer, data.get("quote_id"), data.get("consent"))
+            elif operation == "sandbox-review":
+                sandbox.simulate_review(data.get("application_id"))
+            review = case.review(buyer)
+            return {**review, "sandbox": sandbox.snapshot(review)}
+        except ValueError as error:
+            raise APIError(400, str(error)) from error
+        finally:
+            record.lock.release()
+
     def reply(self, identifier, data):
         text, request_id = data.get("message"), data.get("request_id")
         if not isinstance(text, str) or not text.strip() or len(text) > MAX_MESSAGE:
@@ -128,14 +162,18 @@ class SessionStore:
             voice = None
             if transcript_id is not None:
                 draft = record.requests.get(transcript_id, {}).get("result", {})
-                if not draft.get("review") or not draft.get("transcript"):
+                if record.voice_draft_id != transcript_id or not draft.get("review") or not draft.get("transcript"):
                     raise APIError(400, "That transcript is unavailable in this session. Please record again.")
-                voice = {"transcript": draft["transcript"], "reviewed": True,
+                voice = {"transcript": draft["transcript"], "reviewed": True, "timing": dict(draft.get("timing", {})),
                          "acoustic_emotion": draft.get("acoustic_emotion"),
+                          "confirmed_audio_fields": draft.get("confirmed_audio_fields", []),
                          "corrected": text.strip() != draft["transcript"]["normalized_text"]}
             started = time.monotonic()
             result = record.engine.reply(text.strip(), acoustic=voice.get("acoustic_emotion") if voice else None)
+            if voice:
+                voice["timing"]["decision_seconds"] = time.monotonic() - started
             entry = self.append_entry(record, text.strip(), result, request_id, started, voice)
+            record.voice_draft_id = None
             self.remember(record, request_id, fingerprint, entry)
             return entry
 
@@ -178,14 +216,22 @@ class SessionStore:
         record.requests[request_id] = {"fingerprint": fingerprint, "result": result}
         record.touched = time.monotonic()
 
-    def reply_audio(self, identifier, audio, request_id, review=False):
-        from src.speech import SpeechError, VoskASR, VoiceSession, read_wav, recognize_audio
-        fingerprint = ("preview:" if review else "audio:") + hashlib.sha256(audio).hexdigest()
+    def reply_audio(self, identifier, audio, request_id, review=False, clarification_id=None):
+        from src.speech import SpeechError, VoskASR, VoiceSession, read_wav
+        from src.voice_turns import AMOUNT_CONFIDENCE
+        if clarification_id is not None and (not isinstance(clarification_id, str) or not 1 <= len(clarification_id) <= 80):
+            raise APIError(400, "Invalid voice confirmation reference.")
+        fingerprint = ("preview:" if review else "audio:") + hashlib.sha256(audio).hexdigest() + ":" + (clarification_id or "")
         with self.turn_record(identifier, request_id, fingerprint) as (record, previous):
             if previous is not None:
                 return previous
             if record.settings["pipeline"] != "voice":
                 raise APIError(409, "Select the voice-trained pipeline and apply the profile first.")
+            prior_review = None
+            if clarification_id is not None:
+                prior_review = record.requests.get(clarification_id, {}).get("result", {})
+                if record.voice_draft_id != clarification_id or not prior_review.get("pending_amount_checks"):
+                    raise APIError(400, "That voice question is unavailable. Please record the full turn again.")
             if not self.speech_lock.acquire(blocking=False):
                 raise APIError(503, "Speech recognition is busy. Please retry.", code="recognition_busy")
             try:
@@ -203,25 +249,29 @@ class SessionStore:
                     if self.asr is None:
                         self.asr = VoskASR(ROOT / config["asr"]["model_path"], config["asr"]["max_audio_seconds"])
                     started = time.monotonic()
-                    if review:
-                        result = recognize_audio(self.asr, incoming, config["asr"]["min_confidence"])
-                        result.update(review=True, request_id=request_id, entry=None)
-                        self.remember(record, request_id, fingerprint, result)
-                        return result
-                    voice = VoiceSession(record.engine, self.asr, None, config["asr"]["min_confidence"])
-                    result = voice.reply_audio(incoming, outgoing)
+                    cfg = config["asr"]
+                    voice = VoiceSession(record.engine, self.asr, None, cfg["min_confidence"],
+                                         cfg.get("amount_confidence", AMOUNT_CONFIDENCE),
+                                          tone_deadline=cfg.get("tone_deadline_seconds", TONE_DEADLINE_SECONDS))
+                    result = voice.reply_audio(incoming, outgoing, review=review and prior_review is None,
+                                               prior_review=prior_review)
                 result.pop("audio_path", None)
                 entry = None
-                if result["accepted"]:
-                    entry = self.append_entry(record, result["transcript"]["normalized_text"], result["response"],
+                if result["response"] is not None:
+                    confirmed = result.get("confirmed_audio_fields", [])
+                    entry = self.append_entry(record, result["accepted_text"], result["response"],
                                               request_id, started,
                                               {"transcript": result["transcript"], "timing": result["timing"],
                                                "acoustic_emotion": result.get("acoustic_emotion"),
+                                                "confirmed_audio_fields": confirmed,
+                                                "reviewed": bool(confirmed), "corrected": result["accepted_text"] != result["transcript"]["normalized_text"],
                                                "spoken_text": result["spoken_text"]})
                 result["entry"] = entry
-                if not result["accepted"] and result.get("transcript"):
-                    # Keep an unclear transcript editable without advancing the insurance agent.
-                    result.update(review=True, review_reason="low_confidence", request_id=request_id)
+                if result.get("review") and result.get("transcript"):
+                    result["request_id"] = request_id
+                    record.voice_draft_id = request_id
+                else:
+                    record.voice_draft_id = None
                 self.remember(record, request_id, fingerprint, result)
                 return result
             except (SpeechError, ImportError) as exc:
@@ -229,14 +279,21 @@ class SessionStore:
             finally:
                 self.speech_lock.release()
 
-    def speak(self, identifier, turn):
+    def speak(self, identifier, turn=None, transcript_request_id=None, *, include_timing=False):
         from src.speech import SpeechError, WindowsTTS
+        from src.voice_turns import spoken_response
         record = self.get(identifier)
         with record.lock:
-            if type(turn) is not int or not 1 <= turn <= len(record.history):
-                raise APIError(400, "Choose an existing response turn.")
-            response = record.history[turn - 1]["response"]
-            text = response["text"] if response["validation"]["ok"] else "I cannot verify that response. Please use the text interface for clarification."
+            if isinstance(transcript_request_id, str) and turn is None:
+                draft = record.requests.get(transcript_request_id, {}).get("result", {})
+                if record.voice_draft_id != transcript_request_id or not draft.get("clarification"):
+                    raise APIError(400, "Choose an active voice confirmation question.")
+                text = draft["clarification"]["prompt"]
+            else:
+                if type(turn) is not int or not 1 <= turn <= len(record.history) or transcript_request_id is not None:
+                    raise APIError(400, "Choose an existing response turn.")
+                entry = record.history[turn - 1]
+                text = spoken_response(entry["response"], brief=bool(entry.get("voice")))
         if not self.tts_lock.acquire(blocking=False):
             raise APIError(503, "Speech synthesis is busy. Please retry playback.", code="synthesis_busy")
         try:
@@ -245,8 +302,11 @@ class SessionStore:
             folder.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(dir=folder) as tmp:
                 path = Path(tmp) / "agent.wav"
+                started = time.perf_counter()
                 WindowsTTS(config["tts"]["voice"], config["tts"]["rate"]).synthesize(text, path)
-                return path.read_bytes()
+                synthesis_ms = (time.perf_counter() - started) * 1000
+                audio = path.read_bytes()
+                return (audio, synthesis_ms) if include_timing else audio
         except (SpeechError, OSError) as exc:
             raise APIError(503, f"Speech output unavailable: {exc}") from exc
         finally:
@@ -258,7 +318,11 @@ def runtime_status():
     checkpoints = {backend: voice_artifacts(backend=backend)[2].relative_to(ROOT).as_posix() for backend in ("nb", "transformer")}
     asr_ready = (ROOT / config["asr"]["model_path"] / "am/final.mdl").is_file()
     recognizer_available = importlib.util.find_spec("vosk") is not None
+    quote_checkpoint = os.environ.get("INSURANCE_QUOTE_PPO_CHECKPOINT")
     return {"ppo_ready": (ROOT / "results/checkpoints/ppo.npz").is_file(),
+             "quote_negotiation": {"configured": bool(quote_checkpoint),
+                                   "checkpoint_present": bool(quote_checkpoint and (ROOT / quote_checkpoint).is_file()),
+                                   "policy_state_dim": QUOTE_STRATEGY_STATE_DIM},
             "understanding": understanding_status(),
             "voice": {"ppo_ready": checkpoint.is_file(), "nlp_ready": nlp_path.is_file(),
                       "asr_ready": asr_ready and recognizer_available, "tts_available": os.name == "nt",
@@ -267,7 +331,8 @@ def runtime_status():
                       "results_dir": output.relative_to(ROOT).as_posix(),
                       "environment": config["training"]["environment_version"],
                       "max_audio_seconds": config["asr"]["max_audio_seconds"],
-                      "min_confidence": config["asr"]["min_confidence"]}}
+                      "min_confidence": config["asr"]["min_confidence"],
+                       "tone_deadline_seconds": config["asr"].get("tone_deadline_seconds", TONE_DEADLINE_SECONDS)}}
 
 
 def recorded_results(pipeline):
@@ -295,6 +360,10 @@ def recorded_results(pipeline):
         raise APIError(404, "No voice evaluation found. Run python train_voice.py first.")
     data = json.loads(evaluation.read_text(encoding="utf-8"))
     training = json.loads(provenance.read_text(encoding="utf-8"))["config"]["training"]
+    run_path = output / "run.json"
+    run = json.loads(run_path.read_text(encoding="utf-8")) if run_path.is_file() else {}
+    if run.get("quick"):
+        training = {**training, **run["effective_training"], "smoke_test": True}
     speech = output / "speech_metrics.json"
     return {"pipeline": pipeline, "aggregate": data["aggregate"], "training": training,
             "source": evaluation.relative_to(ROOT).as_posix(),
@@ -362,7 +431,7 @@ class DemoHandler(BaseHTTPRequestHandler):
         super().setup()
         self.connection.settimeout(10)
 
-    def send_content(self, status, content, kind="application/json; charset=utf-8"):
+    def send_content(self, status, content, kind="application/json; charset=utf-8", *, server_timing=None):
         if kind.startswith("application/json"):
             content = json.dumps(content, allow_nan=False).encode("utf-8")
         self.send_response(status)
@@ -371,6 +440,8 @@ class DemoHandler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Permissions-Policy", "microphone=(self)")
+        if server_timing:
+            self.send_header("Server-Timing", server_timing)
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; "
                          "style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; media-src 'self' blob:; "
                          "frame-ancestors 'none'; base-uri 'none'; form-action 'none'")
@@ -424,6 +495,7 @@ class DemoHandler(BaseHTTPRequestHandler):
             parsed = urlparse(self.path)
             path = parsed.path
             if method == "GET":
+                parts = path.strip("/").split("/")
                 if path == "/api/status":
                     self.send_content(200, {"ollama": model_status(), "hosted": HostedClient().status(), **runtime_status(),
                                            "profiles": PROFILES, "needs": NEEDS, "max_message": MAX_MESSAGE})
@@ -439,9 +511,13 @@ class DemoHandler(BaseHTTPRequestHandler):
                     if need not in NEEDS:
                         raise APIError(400, "Invalid need.")
                     self.send_content(200, {"products": [{**product, "eligible": eligible(product, need, budget, age)}
-                                                           for product in PRODUCTS]})
+                                                           for product in PRODUCTS],
+                                            "insurer_reference": PLAN if need in (
+                                                "GENERAL_FINANCIAL_PROTECTION", "FAMILY_HEALTH") else None})
                 elif path == "/api/results":
                     self.send_content(200, recorded_results(parse_qs(parsed.query).get("pipeline", ["text"])[0]))
+                elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "advisor":
+                    self.send_content(200, self.server.store.advisor_case(parts[2]))
                 elif path.startswith("/api/sessions/"):
                     identifier = path.removeprefix("/api/sessions/")
                     record = self.server.store.get(identifier)
@@ -466,8 +542,11 @@ class DemoHandler(BaseHTTPRequestHandler):
                 parts = path.strip("/").split("/")
                 if len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "audio":
                     audio = self.read_audio()
-                    review = parse_qs(parsed.query).get("review", ["0"])[0] == "1"
-                    self.send_content(200, self.server.store.reply_audio(parts[2], audio, self.headers.get("X-Request-ID"), review))
+                    query = parse_qs(parsed.query)
+                    review = query.get("review", ["0"])[0] == "1"
+                    clarification_id = query.get("clarify", [None])[0]
+                    self.send_content(200, self.server.store.reply_audio(parts[2], audio, self.headers.get("X-Request-ID"),
+                                                                       review, clarification_id))
                     return
                 data = self.read_json()
                 if path == "/api/sessions":
@@ -475,7 +554,13 @@ class DemoHandler(BaseHTTPRequestHandler):
                 elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "messages":
                     self.send_content(200, self.server.store.reply(parts[2], data))
                 elif len(parts) == 4 and parts[:2] == ["api", "sessions"] and parts[3] == "speech":
-                    self.send_content(200, self.server.store.speak(parts[2], data.get("turn")), "audio/wav")
+                    audio, synthesis_ms = self.server.store.speak(parts[2], data.get("turn"),
+                                                                  data.get("transcript_request_id"), include_timing=True)
+                    self.send_content(200, audio, "audio/wav", server_timing=f"tts;dur={synthesis_ms:.1f}")
+                elif (len(parts) == 4 and parts[:2] == ["api", "sessions"]
+                      and parts[3] in ("quotes", "existing-policy", "advisor-handoff",
+                                       "sandbox-quotes", "sandbox-applications", "sandbox-review")):
+                    self.send_content(200, self.server.store.advisor_case(parts[2], parts[3], data))
                 else:
                     raise APIError(404, "Not found.")
         except APIError as error:

@@ -181,14 +181,18 @@ def extract_needs(text):
 
 def live_cues(text):
     """Explicit live-dialogue cues; these do not rewrite the trained NLP classifier."""
+    from .entities import payment_period
     t = text.lower().strip().replace("’", "'")
     payment = bool(re.search(r"\b(?:payment|premium|cost|price|pay)\b", t)
                    and re.search(r"\b(?:what|how much|tell me|calculate)\b", t))
+    payment = payment or bool(re.search(
+        r"\b(?:can|could|would) you (?:do|accept|take|offer)\s+(?:\u20b9|rs\.?|inr)?\s*\d[\d,.]*"
+        r"\s*(?:per month|a month|monthly|per year|a year|annually|yearly)\b", t))
     product_request = bool(re.search(r"\b(?:i need|we need|looking for|i want)\b", t)
                            and re.search(r"\b(?:insurance|policy|cover|health|life|critical illness|retirement|income protection|child protection|accident protection)\b", t))
     ready = bool(re.search(r"\b(?:(?:i am|i'm|we are|we're) ready to (?:buy|proceed|apply)"
                            r"|(?:i|we) (?:would )?(?:want|like) to (?:buy|proceed|apply)|let'?s proceed)\b", t))
-    if re.search(r"\b(?:not|never|don't|do not|cannot|can't|unsure|maybe|if)\b", t):
+    if re.search(r"\b(?:not|never|don't|do not|cannot|can't|unsure|maybe|if|unless|as long as|provided|subject to|only when|once)\b", t):
         ready = False
     acknowledged = bool(re.search(r"\b(?:that makes sense|i understand the terms|that answers my question)\b", t))
     one_at_a_time = bool(re.search(r"\b(?:one by one|1 by 1|one (?:question )?at a time|step by step|ask me questions)\b", t))
@@ -196,7 +200,9 @@ def live_cues(text):
         r"\b(?:happy|ready|willing) to (?:share|provide|answer)\b|\b(?:yes|sure|okay|ok)[,.]? (?:please |go ahead|ask|tell me|continue)", t))
     if re.search(r"\b(?:not (?:happy|ready|willing) to|(?:don't|do not) (?:ask|want to share))\b", t):
         cooperative = one_at_a_time = False
-    family_approval = bool(re.search(r"\b(?:family approval|(?:ask|discuss|check) (?:with )?my (?:family|wife|husband|partner))\b", t))
+    family_approval = bool(re.search(
+        r"\b(?:family approval|(?:ask|discuss|check|talk to|talk with|speak to|speak with) "
+        r"(?:with )?my (?:family|wife|husband|partner|spouse))\b", t))
     pause = None
     if re.search(r"\b(?:(?:i'm|i am|we're|we are) (?:a little |a bit )?too busy|"
                  r"(?:i|we) (?:don't|do not) have time|(?:can|could) we (?:talk|continue) later)\b"
@@ -220,7 +226,7 @@ def live_cues(text):
     coverage = bool(re.search(r"\b(?:coverage|cover amount|sum insured)\b", t))
     premium_budget = bool(re.search(r"\b(?:premium|budget|payment)\b", t))
     kind = "coverage" if coverage and not premium_budget else "premium_budget" if premium_budget and not coverage else "unknown"
-    period = "monthly" if re.search(r"\b(?:monthly|per month|a month)\b", t) else "annual" if re.search(r"\b(?:annual|annually|yearly|per year|a year)\b", t) else "unknown"
+    period = payment_period(t)
     return {"payment_question": payment, "product_request": product_request,
             "cooperative": cooperative, "one_at_a_time": one_at_a_time,
             "ready_to_proceed": ready, "acknowledged": acknowledged,

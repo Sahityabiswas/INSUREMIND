@@ -32,10 +32,11 @@ from the repository root.
 ```
 
 Open [the local workspace](http://127.0.0.1:8765). Voice-trained + Hybrid is selected when the voice
-artifacts are available. Type a buyer message or click the microphone, grant access, speak, and click
-stop to get the agent's answer directly. **Spoken replies** is on by default for voice turns; typed turns
-stay silent. Recording ends automatically at 10 seconds; the X discards it. Enable **Review speech**
-only when you want to correct the transcript before confirming with Send. The inspector shows waveform
+artifacts are available. Click the microphone, grant access and speak. **Stop on pause** sends the
+recording after a pause of about one second. You can also use the stop button, and recording
+ends at 10 seconds. The X discards the recording. **Interrupt and speak** stops the agent’s audio
+and starts a new recording when you click it. **Spoken replies** is on by default for voice turns.
+Typed turns stay silent. Enable **Review speech** to edit a transcript before sending it. The inspector shows waveform
 vocal emotion first for voice turns, with transcript emotion in separate expandable details. Intent is
 inferred from recognized words. Disable **Spoken replies** for silent responses, or use a reply's speaker
 button for manual playback. This uses the actual trained project, not a
@@ -43,11 +44,31 @@ separate mock agent. MiniLM + RoBERTa is the default classifier. The old Naive B
 text-trained policy remain selectable. Restart the server and start a new session after code updates.
 
 Unclear recognized speech now opens an editable transcript automatically, even with **Review speech**
-off; the agent advances only after you confirm it. Silence still asks for another recording. Temporary
+off. A low-scoring coverage or premium amount, or a missing period on a spoken premium limit, triggers
+a focused confirmation question. Say just the missing detail or edit and send the transcript.
+The agent retains the rest of the buyer’s words and commits one buyer turn after confirmation.
+An explicit stop request takes effect during a confirmation. Silence still asks for another recording. Temporary
 speech-service busy responses are retried with the same request ID, without adding duplicate turns.
 Recognition and speech synthesis use separate locks, so preparing an answer's audio does not block
 recognizing the next recording. Reply buttons show preparation/playback state and can cancel playback.
-The browser remembers only the **Review speech** and **Spoken replies** preferences, not recordings.
+The browser saves voice control preferences and keeps recordings in memory for capture and retry.
+
+The audio API may return `review`, `clarification`, `draft_text` and a `request_id` with no buyer
+turn yet. Post the next WAV to `/audio?clarify=<request_id>`. Use `POST /speech` with
+`{"transcript_request_id":"<request_id>"}` to play the active question. The normal
+`POST /messages` transcript confirmation and `POST /speech` turn playback are also available.
+
+Run the local voice quality check with generated clean audio and a reproducible background-noise mix.
+The report records exact fields, held confirmation drafts, stop handling and recognition-to-reply time.
+
+~~~powershell
+& '..\term_project\Scripts\python.exe' evaluate_voice_turns.py --output .runtime/voice_turn_quality.json
+~~~
+
+Use `--voice` to select another installed voice for generated speech. To evaluate recordings with
+permission, use `--manifest <file>` with a JSON list of entries containing a nonpersonal `id`,
+`wav`, `consented_for_evaluation: true` and expected fields such as `budget` and `period`.
+The report contains scores and field comparisons. The evaluation uses recordings for inference.
 
 The [23 October 2026 verification](docs/verification-2026-10-23.md) records the earlier
 128-test integration run, desktop and mobile browser checks, and three accepted local LLM replies.
@@ -237,6 +258,11 @@ LeadSquared, InsuranceSplash, Text Request and Yonyx examples. The phrase bank o
 discovery, existing cover, cost, other objections, comparison, follow-up and the next step. Template
 replies use these phrases directly. Ollama gets a short example for relevant turns and can adapt it.
 
+Live negotiations ask whether to preserve the buyer's coverage goal or explore lower cover, and
+remember a confirmed spending limit, its payment period, the coverage target and questions already
+asked. Exploring lower cover preserves the buyer's target. For a competing offer, the agent asks
+for written terms and a quote so equivalent cover can be compared.
+
 - **Discovery and existing cover.** Ask what the buyer wants to protect and what their current policy covers.
 - **Objections and comparison.** Acknowledge the concern and focus on the coverage, limitations or budget that matter to the buyer.
 - **Time to decide.** Try “I need to think about it,” “I'm too busy right now,” or “I need to discuss it with my family.” The agent pauses the discussion and leaves the session open for the buyer to resume.
@@ -246,6 +272,155 @@ The response API and exported transcript include `sales_scenario` when a phrase 
 The browser shows this under **Sales scenario** in the runtime trace. Pause replies use the deterministic
 route even in LLM mode. Product wording uses eligible catalogue facts, and explicit stop requests end
 the session. Saved benchmark results use their original phrasing and do not measure this live wording change.
+
+### Published family health rates
+
+Select **Compare published health premiums** in a new chat, or ask for published family health rates.
+The reference covers Niva Bupa ReAssure 2.0 Bronze+ and Silver+ for a two-adult, one-child family
+floater in either rating zone. It uses the eldest insured adult's age, checks the child's entry age,
+and looks up base cover from ₹5 lakh to ₹1 crore at the published levels in the June 10, 2026 rate card.
+For a monthly budget, the agent compares the annual rate with twelve months of the buyer's budget.
+The insurer sets the actual installment, underwriting terms and final premium. Individual and other
+household configurations need a written insurer quote. The app can also look up waiting periods,
+exclusions, cost sharing, eligibility and cashless claims using the policy documents.
+[Insurer rate card](https://transactions.nivabupa.com/pages/doc/premium_chart/ReAssure2-0-Combined.pdf) ·
+[Prospectus](https://transactions.nivabupa.com/pages/doc/prospectus/ReAssure-2.0-Prospectus-cum-Sales-Literature.pdf?v=1.10)
+
+The API exposes plan metadata as `insurer_reference` on `GET /api/products` for family health.
+Conversation results include `state.coverage_target`, `state.premium_budget`, `state.agent_questions`,
+the latest response's `asked_question` and the actual `policy_state_dim`. An insurer rate result
+includes the source page, `annual_base_premium`, `annualized_budget` and `budget_fit` for each variant.
+
+The negotiation observation adds the amounts, payment period and question history to the PPO inputs.
+Older checkpoints still use their original 94 inputs. Run the separate negotiation experiment and
+then select its checkpoints with the same voice config. Its held-out simulator results belong to that
+experiment. Set INSURANCE_ENTITY_BACKEND to regex before starting the server if you want to use the
+regex extractor without loading spaCy.
+
+~~~powershell
+& '..\term_project\Scripts\python.exe' train_voice.py --config configs/voice_negotiation.yaml
+$env:INSURANCE_NLP_BACKEND = "nb"
+$env:INSURANCE_VOICE_CONFIG = "configs/voice_negotiation.yaml"
+& '..\term_project\Scripts\python.exe' demo_server.py
+~~~
+
+### Advisor quote pilot
+
+Begin a family health conversation and confirm the household, coverage target and premium limit.
+Open **Advisor** to enter a written insurer or broker quote. Include the total first-year premium,
+the highest documented monthly payment if an installment schedule was offered, the quote ID,
+expiry and underwriting status. Check the household against the quote before marking it as matched.
+Ask the agent **Please compare my saved quotes** to discuss the entered figures in the conversation.
+
+Use **Existing policy terms** to enter documented benefits alongside the proposed terms. Each
+comparison term needs its source page or clause. The worksheet flags a missing source for review.
+The monthly check uses the documented installment amount, including any higher first payment.
+An expired quote, changed household or outstanding condition remains visible for advisor review.
+
+After obtaining the buyer’s permission, select **Download handoff**. It includes the current
+constraints, reasons a quote needs review and the relevant document references. Quote and policy
+records live in the local session. The packet contains structured details instead of the entire
+transcript. Use the partner’s own application flow for personal identifiers and medical disclosures.
+
+The local session API uses `GET /api/sessions/{id}/advisor` for the review, and `POST` to
+`/quotes`, `/existing-policy` and `/advisor-handoff` under `/api/sessions/{id}`. A quote supplies
+`insurer`, `plan`, `quote_id`, `document`, `expires_on`, `cover_inr`, `annual_inr`, optional
+`monthly_inr`, `underwriting` and `profile_checked`. Both source records support `terms` keyed
+by `cover`, `deductible`, `copay`, `room` or `waiting`, each with a `value` and `clause`.
+The handoff requires `{"consent":true}`. This workflow accepts entered written quotes. An insurer
+or broker integration needs a partner sandbox and an approved quote contract.
+
+Replay the same fictional cases through the rules and PPO before testing with an advisor. The report
+checks quote fidelity, buyer constraints, repeated questions, clause evidence and handoff permission.
+
+~~~powershell
+$env:INSURANCE_ENTITY_BACKEND = "regex"
+& '..\term_project\Scripts\python.exe' evaluate_advisor.py --output .runtime/advisor_pilot_report.json
+~~~
+
+### Quote-aware negotiation
+
+Train the experimental negotiation policy and enable it in the local app. It uses a separate
+checkpoint for open family-health price objections in both the text and voice pipelines.
+
+~~~powershell
+$env:INSURANCE_ENTITY_BACKEND = "regex"
+& '..\term_project\Scripts\python.exe' train_quote_negotiation.py
+$env:INSURANCE_QUOTE_PPO_CHECKPOINT = ".runtime/quote_negotiation/ppo_quote.npz"
+& '..\term_project\Scripts\python.exe' demo_server.py --port 8794
+~~~
+
+In **Conversation**, confirm a family-health coverage target and monthly or annual budget. Enter
+the matching household's written quote in **Advisor**, then say **That's too expensive.** Under
+**Decisions**, the trace shows the allowed moves, the selected move and whether rules or PPO picked
+it. PPO receives 149 inputs, including the confirmed limits, quote fit, actual billing evidence,
+underwriting status, documented trade-offs and earlier questions. Lower-cover comparisons require
+the buyer's permission and retain the original target. Quote wording comes from the entered
+evidence. Direct requests, revised limits and explicit stops use the shared conversation guards.
+The quote policy never prepares an advisor handoff on its own.
+
+The simulator changes the next buyer response or quote evidence according to the agent's move.
+It trains across three seeds, chooses the checkpoint on separate validation cases and reports
+held-out resolution, the number of moves, unsupported replies, constraint preservation and stop
+handling against rules. See `.runtime/quote_negotiation/report.json`. A resolution can be a
+clarified constraint, an explanation or an appropriate advisor next step. Real buyer outcomes
+require a separate pilot.
+
+Live voice allows up to 250 ms for optional acoustic tone analysis by default. Slow or busy tone
+analysis is skipped for that reply. The audio result can inform phrasing and has no role in quote
+selection or consent. Set `asr.tone_deadline_seconds` in the selected voice config to a value from
+0 to 1. Use 0 to disable live tone analysis. The voice API records ASR, tone wait and agent reply
+timing. Speech synthesis has a separate endpoint that reports its duration in `Server-Timing`.
+The browser also shows the time from requesting audio to playback starting.
+
+### Sandbox quote to application
+
+The Advisor workspace includes a fictional family-health insurer. It generates two quotes for the
+same cover with different deductibles. Premiums come from the sandbox rate schedule and stay the
+same when the buyer changes their spending limit. The buyer's limits determine which quotes are
+eligible for application. No real personal identifiers, payment details or insurer credentials are
+used. All sandbox records disappear when the session is reset or the server restarts.
+
+Try it in **Conversation** with:
+
+> I need family health insurance with coverage of 10 lakh. We are 2 adults and 1 child.
+> The eldest adult is 35. Our budget is INR 2000/month.
+
+1. In **Advisor**, choose **Get sandbox quotes**. Return to **Conversation** and say
+   **Please compare the sandbox quotes.**
+2. Say **That's too expensive.** Then explain whether the payment amount, the value of the cover,
+   or a competing quote concerns you. Ask about a deductible, waiting period, exclusions or
+   other available quote terms to see the source evidence.
+3. Say **I understand the terms** to see the next-step choice. Say **I am ready to apply** to
+   unlock **Open Advisor**. Select a current eligible quote, review the shown terms, and confirm
+   the buyer's permission. Changing the selected quote clears the checkbox.
+4. Choose **Submit sandbox application**. The status first shows **Application submitted**.
+   Use **Simulate insurer review** to see **Simulated policy issued** with a fictional reference.
+   The application keeps the selected quote's figures and terms if new quotes are requested later.
+   A buyer pause, conditional interest, revised limits or changed household invalidates previous
+   readiness. Completed submissions and simulated review requests can be retried idempotently.
+
+The session API places sandbox state under `sandbox` in `GET /api/sessions/{id}/advisor`.
+`POST /api/sessions/{id}/sandbox-quotes` accepts an empty JSON object and uses confirmed facts already
+in the session. `POST .../sandbox-applications` takes `quote_id` and `consent: true`. `POST
+.../sandbox-review` takes the submitted `application_id`. Chat and voice can record readiness.
+Submission and simulated review require an explicit Advisor action. The separate manual written
+quote and advisor handoff workflow continues to handle quotes supplied by the operator.
+
+Train and evaluate the mixed quote and sandbox policy without replacing the earlier experiment.
+
+~~~powershell
+$env:INSURANCE_ENTITY_BACKEND = "regex"
+& '..\term_project\Scripts\python.exe' train_quote_negotiation.py --sandbox-sales
+$env:INSURANCE_QUOTE_PPO_CHECKPOINT = ".runtime/sandbox_sales/ppo_quote.npz"
+& '..\term_project\Scripts\python.exe' demo_server.py --port 8795
+~~~
+
+The sandbox report counts suitable simulated submissions, respected buyer pauses, and blocked
+unsuitable applications. It reports outcomes separately from the written-quote scenarios.
+The browser check uses `DEMO_SANDBOX_SALES_ONLY=1` against the checkpoint-enabled server.
+A live insurer rollout needs an approved partner product, quote and application API contracts,
+and approval for the buyer-facing workflow.
 
 ### Verification
 
@@ -260,7 +435,9 @@ $env:TRANSFORMER_INTEGRATION='1'
 The first two commands use generated audio, not a microphone. `microphone_check.py` is the separate
 opt-in human check and waits for Enter before recording. Browser regression tests are in
 `tests/demo_browser.cjs`; run with Playwright on `NODE_PATH` and `DEMO_URL` pointing to the running UI.
-They use Chromium fake audio capture and muted playback, never the real microphone. The generated WAV
+Run browser checks with `DEMO_QUOTE_PPO_ONLY=1` on a checkpoint-enabled server and
+`DEMO_VOICE_TURNS_ONLY=1` for voice timing and confirmation. They use Chromium fake audio capture
+and muted playback. The generated WAV
 fixture defaults to `.runtime/speech/validation/clean-0.wav` (created by `validate_voice.py`), overridable
 with `DEMO_VOICE_WAV`. See `AGENTS.md` for the project rule requiring UI/API/tests/docs to stay in sync.
 

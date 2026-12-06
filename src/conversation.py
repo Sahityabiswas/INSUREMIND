@@ -3,20 +3,34 @@ import os
 import numpy as np
 
 from . import nlp, ppo_numpy
+from .advisor_case import (
+    AdvisorCase, HOUSEHOLD_FIELDS, SANDBOX_QUOTE, WRITTEN_QUOTES, policy_gaps_requested, quote_options,
+    written_quotes_requested,
+)
 from .agents import rule_policy
 from .common import ACTIONS, PROFILES
 from .generation import ResponseGenerator
-from .dialogue_flow import DiscoveryFlow, amount_answer, buyer_question
+from .dialogue_flow import (
+    NEGOTIATION_TASKS, PRICE_OBJECTION, DiscoveryFlow, amount_answer, asked_question, buyer_question, negotiation_step, spending_ceiling,
+)
+from .health_reference import PROFILE_QUESTIONS, REFERENCE_TASK, observe_profile, reference_requested, reference_topic, reference_turn
+from .negotiation_policy import (
+    CLARIFY, QUOTE_STRATEGY_STATE_DIM, STRATEGY_TASK, build_strategy, encode_quote_strategy, rule_strategy,
+)
 from .sales_phrases import PAUSE_PHRASES
+from .sandbox_insurer import PRICE_QUESTION, SALES_TASK, SandboxSales, application_intent, normalized, price_focus, requested_term
 from .sim_env import action_mask
-from .state_products import Memory, build_state, encode, STATE_DIM, recommend
+from .state_products import (
+    Memory, NEGOTIATION_STATE_DIM, STATE_DIM, build_state, compare_lower_cover, encode, encode_negotiation, recommend,
+)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 class ConversationSession:
     def __init__(self, policy="ppo", generator="template", profile="HESITANT", age=None, budget="unknown",
-                 checkpoint=None, predictor=None, nlp_backend=None, *, sales_phrases=True):
+                 checkpoint=None, predictor=None, nlp_backend=None, *, sales_phrases=True, negotiation_state=True,
+                 strategic_negotiation=None, quote_checkpoint=None):
         if policy not in ("ppo", "rule") or profile not in PROFILES:
             raise ValueError("Invalid policy or customer profile")
         self.policy_name = policy
@@ -25,7 +39,17 @@ class ConversationSession:
             path = os.fspath(checkpoint) if checkpoint else os.path.join(ROOT, "results", "checkpoints", "ppo.npz")
             if not os.path.isfile(path):
                 raise RuntimeError("Train the policy with python run_all.py before starting a PPO conversation")
-            self.model = ppo_numpy.load(path, STATE_DIM, len(ACTIONS))
+            self.model = ppo_numpy.load(path, (STATE_DIM, NEGOTIATION_STATE_DIM), len(ACTIONS))
+        self.negotiation_state = (self.model.W.shape[0] == NEGOTIATION_STATE_DIM
+                                  if self.model is not None else negotiation_state)
+        configured_quote = quote_checkpoint or os.environ.get("INSURANCE_QUOTE_PPO_CHECKPOINT")
+        self.strategic_negotiation = sales_phrases and (bool(configured_quote) if strategic_negotiation is None
+                                                       else strategic_negotiation)
+        self.quote_model = None
+        if self.strategic_negotiation and policy == "ppo" and configured_quote:
+            self.quote_model = ppo_numpy.load(os.path.join(ROOT, configured_quote), QUOTE_STRATEGY_STATE_DIM, len(ACTIONS))
+        self.strategy_context = None
+        self.strategy_moves = set()
         self.rule = rule_policy()
         from .understanding import get_predictor, selected_backend
         self.nlp_backend = nlp_backend or selected_backend()
@@ -40,10 +64,30 @@ class ConversationSession:
         self.profile, self.previous_action, self.turn = profile, "DISCOVER_NEEDS", 0
         self.amount_context = {"value": None, "kind": "unknown", "period": "unknown"}
         self.premium_budget = None
+        self.price_priority = None
+        self.awaiting_price_priority = False
         self.discovery = DiscoveryFlow()
+        self.agent_questions = {}
+        self.last_agent_question = None
+        self.pending_agent_question = None
+        self.health_profile = {}
+        self.health_reference_active = False
+        self.advisor = AdvisorCase()
+        self.sandbox = SandboxSales(self.advisor)
+        self.sales_focus = None
+        self.sandbox_quote_discussed = False
+        self.buyer_concerns = {}
 
     def discovery_context(self):
         return {"need": self.need, "age": self.age, "existing": self.existing, "budget": self.budget}
+
+    def advisor_context(self):
+        return {"need": self.need, "coverage_target": self.discovery.coverage,
+                "premium_budget": dict(self.premium_budget) if self.premium_budget else None,
+                "household": {field: self.health_profile[field] for field in HOUSEHOLD_FIELDS
+                              if field in self.health_profile},
+                "objections": list(self.buyer_concerns), "questions_asked": list(self.agent_questions),
+                "closed": self.closed, "sales_focus": self.sales_focus}
 
     def prepare_turn(self, text, acoustic=None):
         """Build the same observable state for live inference and voice-policy training."""
@@ -58,6 +102,18 @@ class ConversationSession:
         live = self.generator.sales_phrases
         pause = cues["sales_pause"] if live else None
         question = buyer_question(text) if live else None
+        stop = entities["stop_requested"]
+        ceiling = (spending_ceiling(text, self.premium_budget, self.pending_agent_question)
+                   if (live or self.negotiation_state) and not stop else None)
+        negotiation, priority = None, None
+        if live and not stop and not pause:
+            negotiation, priority = negotiation_step(
+                text, cues, question, self.price_priority, ceiling, awaiting_priority=self.awaiting_price_priority
+            )
+            if priority:
+                self.price_priority = priority
+                self.awaiting_price_priority = False
+        comparing = negotiation in ("compare_lower_cover", "compare_external_offer")
         if pause:
             cues["ready_to_proceed"] = False
         previous_need = self.need
@@ -83,25 +139,27 @@ class ConversationSession:
         understanding["objections"] = list(raw_understanding.get("objections", []))
         if understanding["objection"] != "NONE" and understanding["objection"] not in understanding["objections"]:
             understanding["objections"].insert(0, understanding["objection"])
-        if entities["needs"]:
+        if entities["needs"] and (negotiation != "compare_external_offer" or not self.need):
             self.need = entities["needs"][0]
         for name in ("budget", "existing_coverage"):
-            if name == "budget" and live and self.budget != "unknown" and not entities["budget_explicit"]:
+            if name == "budget" and live and not entities["budget_explicit"] and (negotiation or self.budget != "unknown"):
+                continue
+            if comparing:
                 continue
             if entities[name] != "unknown":
                 setattr(self, "existing" if name == "existing_coverage" else name, entities[name])
         if entities["age"] is not None:
             self.age = entities["age"]
-        stop = entities["stop_requested"]
         if not stop:
-            for kind in ("coverage", "premium_budget"):
-                exact = [a for a in entities["amounts"] if a["kind"] == kind]
-                if len(exact) == 1 and entities["existing_coverage"] == "unknown":
-                    self.amount_context = {key: exact[0][key] for key in ("value", "kind", "period")}
-                    if kind == "coverage":
-                        self.discovery.coverage = exact[0]["value"]
-                    else:
-                        self.premium_budget = dict(exact[0])
+            if ceiling:
+                self.premium_budget = dict(ceiling)
+                self.amount_context = {key: ceiling[key] for key in ("value", "kind", "period")}
+            cover = [a for a in entities["amounts"] if a["kind"] == "coverage" and a["currency"] != "other"]
+            if (len(cover) == 1 and not comparing and not question and not cues["payment_question"]
+                    and entities["existing_coverage"] == "unknown"):
+                self.discovery.coverage = cover[0]["value"]
+                if not ceiling:
+                    self.amount_context = {key: cover[0][key] for key in ("value", "kind", "period")}
         answered = False
         if not stop:
             context, answered = self.discovery.observe(text, cues, self.discovery_context())
@@ -113,7 +171,12 @@ class ConversationSession:
         if not stop:
             if self.discovery.active and self.discovery.coverage is not None:
                 self.amount_context = {"value": self.discovery.coverage, "kind": "coverage", "period": "unknown"}
-            if cues["amount"] is not None and not answered:
+            if (cues["amount"] is not None and not answered and self.pending_agent_question == "coverage"
+                    and self.amount_context["kind"] != "unknown"):
+                self.discovery.coverage = cues["amount"]
+                self.amount_context = {"value": cues["amount"], "kind": "coverage", "period": "unknown"}
+            elif (cues["amount"] is not None and not (answered or ceiling)
+                  and self.pending_agent_question not in PROFILE_QUESTIONS):
                 self.amount_context = {"value": cues["amount"], "kind": "unknown", "period": "unknown"}
                 task, decision_reason = "clarify_amount", "ambiguous_amount"
             elif self.amount_context["value"] is not None and not cues["payment_question"]:
@@ -126,7 +189,9 @@ class ConversationSession:
                         self.discovery.coverage = self.amount_context["value"]
                     else:
                         self.premium_budget = dict(self.amount_context)
-            if cues["payment_question"]:
+            if negotiation:
+                task = decision_reason = negotiation
+            elif cues["payment_question"]:
                 task, decision_reason = "explain_payment", "no_verified_premium_quote"
             elif self.amount_context["value"] is not None and self.amount_context["kind"] == "unknown" and (not live or cues["amount"] is not None):
                 task, decision_reason = "clarify_amount", "ambiguous_amount"
@@ -134,12 +199,81 @@ class ConversationSession:
                 task, decision_reason = "initial_discovery", "initial_discovery_mask"
             if not self.need and not cues["family_approval"] and (not live or (not task and not question)):
                 task, decision_reason = "clarify_need", "unconfirmed_insurance_need"
-            if self.discovery.active and not question and not cues["payment_question"] and not cues["family_approval"] and entities["objection_hint"] in ("NONE", "ALREADY_INSURED"):
+            if self.discovery.active and not negotiation and not question and not cues["payment_question"] and not cues["family_approval"] and entities["objection_hint"] in ("NONE", "ALREADY_INSURED"):
                 guided_task = self.discovery.task(self.discovery_context())
                 if guided_task:
                     task, decision_reason = guided_task, "guided_discovery"
             if pause and not cues["payment_question"]:
                 task, decision_reason = pause, "buyer_requested_pause"
+        reference = None
+        requested_reference = False
+        if live and not stop and not pause and negotiation != "compare_external_offer":
+            requested_reference = reference_requested(text, self.need)
+            if self.need not in (None, "FAMILY_HEALTH") and not requested_reference:
+                self.health_reference_active = False
+            self.health_reference_active |= requested_reference
+            if self.health_reference_active or self.need == "FAMILY_HEALTH":
+                self.health_profile = observe_profile(self.health_profile, text, self.pending_agent_question)
+            term = "next_steps" if cues["ready_to_proceed"] else reference_topic(text)
+            if self.health_reference_active and (requested_reference or question or term or cues["payment_question"]
+                    or ceiling or task in ("keep_cover", "compare_lower_cover")
+                    or self.pending_agent_question in PROFILE_QUESTIONS):
+                topic = term or question or "rates"
+                if task == "compare_lower_cover":
+                    topic = task
+                elif cues["payment_question"]:
+                    topic = "monthly" if cues["period"] == "monthly" else "rates"
+                covers = [item["value"] for item in entities["amounts"] if item["kind"] == "coverage"
+                          and item["currency"] != "other"]
+                if (topic == "compare_options" and self.discovery.coverage is not None
+                        and any(cover < self.discovery.coverage for cover in covers)):
+                    topic = "compare_lower_cover"
+                requested_cover = min(covers) if covers and topic == "compare_lower_cover" else None
+                reference = reference_turn(self.health_profile, self.discovery.coverage, self.premium_budget,
+                                           topic, requested_cover)
+                task, decision_reason = REFERENCE_TASK, reference["question"] or reference["topic"]
+        written_options = None
+        compare_gaps = policy_gaps_requested(text)
+        reconsider_quote = (self.advisor.has_quotes and self.discovery.coverage is not None and self.premium_budget
+                            and negotiation in ("budget_ceiling", "keep_cover", "clarify_price_priority"))
+        if (live and not stop and not pause and not requested_reference and negotiation != "compare_external_offer"
+                and self.need in (None, "FAMILY_HEALTH")
+                and (reconsider_quote or written_quotes_requested(
+                     text, question, cues["payment_question"], self.advisor.has_quotes))):
+            review = self.advisor.review(self.advisor_context())
+            if "sandbox" in normalized(text):
+                review["quotes"] = [q for q in review["quotes"] if q["source"] == SANDBOX_QUOTE]
+            written_options = quote_options(review, with_gaps=compare_gaps)
+            task = WRITTEN_QUOTES
+            decision_reason = "compare_entered_quotes" if written_options else "written_quote_needed"
+        strategy = strategy_context = sales = None
+        sandbox_active = live and bool(self.advisor.sandbox_quotes) and self.need == "FAMILY_HEALTH"
+        sales_intent = application_intent(text) if sandbox_active else None
+        answering_price = self.pending_agent_question == PRICE_QUESTION
+        focus = self.sales_focus
+        if sandbox_active and not (stop or pause or requested_reference):
+            focus = price_focus(text, answering=answering_price) or focus
+        focus_followup = answering_price and focus is not None
+        direct_payment_question = cues["payment_question"] and not (focus_followup and focus == "value" and "?" not in text)
+        is_price_objection = bool(PRICE_OBJECTION.search(normalized(text)))
+        if sandbox_active and not (stop or pause or requested_reference):
+            sales = self._sandbox_turn(text, cues, question, negotiation, sales_intent, focus,
+                                       focus_followup, is_price_objection, ceiling, priority)
+        if sales:
+            task, decision_reason = SALES_TASK, sales["step"]
+        elif ((self.strategic_negotiation or sandbox_active) and self.turn and self.need == "FAMILY_HEALTH"
+              and (negotiation in ("clarify_price_priority", "keep_cover", "compare_lower_cover") or focus_followup)
+              and not (stop or pause or ceiling or priority or question or requested_reference or direct_payment_question
+                       or cues["ready_to_proceed"] or cues["family_approval"])
+              and not written_quotes_requested(text, question, False, self.advisor.has_quotes)
+              and (is_price_objection or focus_followup)):
+            review = self.advisor.review(self.advisor_context())
+            if sandbox_active:
+                review["quotes"] = [q for q in review["quotes"] if q["source"] == SANDBOX_QUOTE]
+            strategy_context = (self.discovery.coverage, self.premium_budget, self.price_priority, focus, review["quotes"])
+            moves = self.strategy_moves if self.strategy_context == strategy_context else set()
+            strategy = build_strategy(review, self.price_priority, moves, focus=focus)
+            task, decision_reason = STRATEGY_TASK, "open_price_objection"
         stage = "REJECTION" if stop else "DISCOVERY" if not self.need and self.turn else "GREETING" if self.turn == 0 else "OBJECTION_HANDLING" if understanding["objection"] != "NONE" else "COMMITMENT" if cues["ready_to_proceed"] else "EVALUATION"
         if not stop and (task == "clarify_need" or task and task.startswith("discovery_")):
             stage = "DISCOVERY"
@@ -148,17 +282,50 @@ class ConversationSession:
         state.update(age=self.age, conversation_summary=self.memory.summary(),
                      amount_context=dict(self.amount_context), dialogue_task=task,
                      coverage_target=self.discovery.coverage,
+                      agent_questions=list(self.agent_questions), last_agent_question=self.last_agent_question,
+                      pending_agent_question=self.pending_agent_question,
+                      health_profile=dict(self.health_profile), health_reference_active=self.health_reference_active,
                      workflow=self.discovery.snapshot(self.discovery_context(), task),
                      state_source="NLP estimates; trust and purchase intent are unobserved defaults")
+        if reference is not None and task == REFERENCE_TASK:
+            state["insurer_reference"] = reference
+        if task == WRITTEN_QUOTES:
+            state["written_quote_options"] = written_options
+            state["compare_policy_gaps"] = compare_gaps
+            state["written_monthly_requested"] = cues["period"] == "monthly"
         state["extracted_entities"] = entities
         state["premium_budget"] = self.premium_budget
+        if sandbox_active:
+            state["sales_focus"] = focus
+        if sales:
+            state["sandbox_sales"] = sales
+        if self.price_priority:
+            state["price_priority"] = self.price_priority
+        if task == "compare_lower_cover":
+            amounts = [item["value"] for item in entities["amounts"] if item["kind"] == "coverage"]
+            state["negotiation_options"] = compare_lower_cover(
+                self.need, self.age, self.discovery.coverage, min(amounts) if amounts else None
+            )
         state["objections"] = understanding["objections"]
         if question:
             state["buyer_question"] = question
         # Audio can affect wording style only. It cannot supply consent, policy state or purchase readiness.
         state["acoustic_emotion"] = acoustic
         state["communication_style"] = "patient, brief and non-pressuring" if acoustic and acoustic.get("status") == "estimated" and acoustic.get("label") in ("ANGRY", "SAD") else "neutral and non-pressuring"
-        available = self.age is not None and bool(recommend(state["need"], self.budget, self.age, self.discovery.coverage))
+        if strategy:
+            state["advisor_review_already_offered"] = "offer_advisor_review" in moves
+            available = any(option["facts"] for option in strategy[0].values())
+        elif sales:
+            available = bool(sales.get("facts"))
+        elif task == REFERENCE_TASK:
+            available = bool(reference["facts"])
+        elif task == WRITTEN_QUOTES:
+            available = bool(written_options)
+        elif task == "compare_lower_cover":
+            available = bool(state["negotiation_options"])
+        else:
+            available = (not self.health_reference_active and self.age is not None
+                         and bool(recommend(state["need"], self.budget, self.age, self.discovery.coverage)))
         mask = action_mask(stage, self.turn, bool(self.need), stop_requested=stop, available_products=available)
         # Commitment requires an observable, affirmative buyer signal, not a hidden intent score.
         if stage != "COMMITMENT" or task is not None:
@@ -174,13 +341,57 @@ class ConversationSession:
             mask = [action == ("EXPLAIN_PRODUCT" if available else "ASK_CLARIFYING_QUESTION") for action in ACTIONS]
         elif task in PAUSE_PHRASES:
             mask = [action == "FOLLOW_UP" for action in ACTIONS]
+        elif sales:
+            action = {"review_term": "EXPLAIN_PRODUCT", "compare_external_quote": "BUILD_TRUST",
+                      PRICE_QUESTION: CLARIFY}.get(
+                          sales["step"], "FOLLOW_UP")
+            mask = [action == candidate for candidate in ACTIONS]
+        elif task in (REFERENCE_TASK, WRITTEN_QUOTES):
+            offer_count = len(written_options) if task == WRITTEN_QUOTES else len(reference["facts"])
+            reference_action = ("ASK_CLARIFYING_QUESTION" if not available else
+                                "COMPARE_OPTIONS" if offer_count > 1 else "EXPLAIN_PRODUCT")
+            mask = [action == reference_action for action in ACTIONS]
+        if strategy:
+            candidates, features, mask = strategy
+        else:
+            candidates = None
         info = {"state": state, "sales_stage": stage, "objection": understanding["objection"],
                 "need_known": bool(self.need), "action_mask": mask, "customer_text": text}
-        observation = np.asarray(encode(state), dtype=np.float32)
+        encoder = encode_negotiation if self.negotiation_state else encode
+        observation = np.asarray(encode_quote_strategy(state, features) if strategy else encoder(state),
+                                 dtype=np.float32)
         return {"observation": observation, "info": info, "text": text, "state": state,
                 "mask": mask, "stop": stop, "task": task, "available": available,
                 "decision_reason": decision_reason, "understanding": understanding,
-                "raw_understanding": raw_understanding, "turn": self.turn, "owner": self}
+                "raw_understanding": raw_understanding, "turn": self.turn, "owner": self,
+                "strategy_candidates": candidates, "strategy_context": strategy_context,
+                "hold_application": bool(sandbox_active and (stop or pause or is_price_objection
+                                                                 or sales_intent in ("review", "hold")))}
+
+    def _sandbox_turn(self, text, cues, question, negotiation, intent, focus, focus_followup, price, ceiling, priority):
+        review = self.advisor.review(self.advisor_context())
+        if intent == "review":
+            return {"step": "request_written_quote"}
+        if intent == "hold":
+            return {"step": "application_waiting"}
+        if intent == "apply":
+            step = ("application_pending" if self.sandbox.application else
+                    "ready_for_confirmation" if self.sandbox.reviewed_matching(review) else "quote_review_needed")
+            return {"step": step}
+        if negotiation == "compare_external_offer" or focus == "competing_quote" and (price or focus_followup):
+            return {"step": "compare_external_quote"}
+        term = requested_term(text, question)
+        if term and (not self.health_reference_active or "sandbox" in normalized(text)):
+            facts = quote_options({"quotes": [quote for quote in review["quotes"] if quote["source"] == SANDBOX_QUOTE]})
+            if facts:
+                return {"step": "review_term", "term": term, "facts": facts}
+        if (cues["acknowledged"] and self.sandbox_quote_discussed and self.sandbox.reviewed_matching(review)
+                and not (question or ceiling or priority or price or self.sandbox.application)):
+            return {"step": "review_or_apply"}
+        if (price and not (question or ceiling or priority or focus or cues["payment_question"])
+                and self.discovery.coverage and self.premium_budget and PRICE_QUESTION not in self.agent_questions):
+            return {"step": PRICE_QUESTION}
+        return None
 
     def complete_turn(self, prepared, action_id=None):
         if self.closed or prepared["turn"] != self.turn or prepared["owner"] is not self:
@@ -190,7 +401,16 @@ class ConversationSession:
         understanding, raw_understanding = prepared["understanding"], prepared["raw_understanding"]
         decision_reason = prepared["decision_reason"]
         observation, info = prepared["observation"], prepared["info"]
-        if action_id is None:
+        candidates = prepared["strategy_candidates"]
+        strategy_source = None
+        if candidates and action_id is None:
+            if self.quote_model is not None:
+                action_id = self.quote_model.act(observation, mask, deterministic=True)[0]
+                strategy_source = "negotiation_ppo"
+            else:
+                action_id = ACTIONS.index(rule_strategy(candidates))
+                strategy_source = "negotiation_rules"
+        elif action_id is None:
             action_id = self.model.act(observation, mask, deterministic=True)[0] if self.model else self.rule(observation, mask, info)
             if not mask[action_id]:
                 action_id = next(i for i, allowed in enumerate(mask) if allowed)
@@ -198,13 +418,30 @@ class ConversationSession:
             raise ValueError("External action is not allowed by this turn's mask")
         action = ACTIONS[action_id]
         policy_action, decision_source = action, self.policy_name
-        if decision_reason == "guided_discovery":
+        if candidates:
+            decision_source = strategy_source or "negotiation_replay"
+            state["quote_strategy"] = candidates[action]
+        elif task == REFERENCE_TASK:
+            decision_source = "insurer_reference"
+        elif task == WRITTEN_QUOTES:
+            decision_source = "written_quotes"
+        elif task == SALES_TASK:
+            decision_source = "sandbox_sales"
+        elif decision_reason == "guided_discovery":
             decision_source = "guided_workflow"
         elif task in PAUSE_PHRASES:
             decision_source = "conversation_guard"
         if not stop and task in ("clarify_amount", "explain_payment"):
             action = "AFFORDABILITY_FRAMING" if task == "explain_payment" and available else "ASK_CLARIFYING_QUESTION"
             decision_source = "conversation_guard"
+        elif not stop and task in NEGOTIATION_TASKS:
+            if task == "compare_lower_cover" and available:
+                action = "COMPARE_OPTIONS"
+            elif task == "compare_external_offer":
+                action = "BUILD_TRUST"
+            else:
+                action = "ASK_CLARIFYING_QUESTION"
+            decision_source = "negotiation"
         elif not stop and task is None and state.get("buyer_question"):
             question = state["buyer_question"]
             if question == "existing_policy_terms" or not available:
@@ -215,14 +452,54 @@ class ConversationSession:
                 action, decision_source, decision_reason = requested, "buyer_request", question
         dialogue = [{"customer": turn["customer"], "agent": turn["agent"]} for turn in self.memory.h]
         result = self.generator.generate(action, state, self.responses, text, dialogue=dialogue)
+        next_question = asked_question(task, result["text"], state.get("insurer_reference", {}).get("question"))
+        strategy_trace = {}
+        if candidates:
+            chosen = candidates[action]["move"]
+            strategy_trace = {"negotiation_move": chosen,
+                              "allowed_negotiation_moves": {key: item["move"] for key, item in candidates.items()}}
+            if self.strategy_context != prepared["strategy_context"]:
+                self.strategy_moves.clear()
+            self.strategy_context = prepared["strategy_context"]
+            if result["validation"]["ok"] and not result["fallback_rephrased"]:
+                self.strategy_moves.add(chosen)
+                if action == CLARIFY:
+                    next_question = chosen
+        if task == SALES_TASK and decision_reason == PRICE_QUESTION:
+            next_question = PRICE_QUESTION
+        if "sales_focus" in state:
+            self.sales_focus = state["sales_focus"]
+            buyer = self.advisor_context()
+            if prepared["hold_application"]:
+                self.sandbox.hold()
+            self.sandbox.revoke_if_changed(buyer)
+            facts = result["facts"]
+            self.sandbox_quote_discussed = bool(result["validation"]["ok"] and not result["fallback_rephrased"]
+                                                 and any(item.get("source") == SANDBOX_QUOTE for item in facts))
+            if self.sandbox_quote_discussed:
+                self.sandbox.record_review(facts)
+            if task == SALES_TASK and decision_reason == "ready_for_confirmation" and result["validation"]["ok"]:
+                self.sandbox.record_ready(self.advisor.review(buyer))
+        else:
+            self.sandbox_quote_discussed = False
+            self.sandbox.revoke_if_changed(self.advisor_context())
+        self.pending_agent_question = next_question
+        if next_question:
+            self.agent_questions[next_question] = None
+            self.last_agent_question = next_question
+        if understanding["sources"].get("objection") == "explicit_cue" and understanding["objection"] != "NONE":
+            self.buyer_concerns[understanding["objection"]] = None
         self.memory.add({"customer": text, "agent": result["text"], "reaction": understanding["emotion"]})
         self.responses.append(result["text"])
         self.previous_action, self.turn = action, self.turn + 1
+        if task == "clarify_price_priority" or candidates and next_question == "price_priority":
+            self.awaiting_price_priority = True
         self.closed = stop and action == "RESPECT_REJECTION"
         self.discovery.replied(task, self.discovery_context())
         state["workflow"] = self.discovery.snapshot(self.discovery_context(), task)
-        return {**result, "understanding": understanding, "raw_understanding": raw_understanding,
-                "state": state, "closed": self.closed, "policy_action": policy_action,
+        return {**result, **strategy_trace, "understanding": understanding, "raw_understanding": raw_understanding,
+                 "state": state, "closed": self.closed, "policy_action": policy_action,
+                 "asked_question": next_question, "policy_state_dim": len(observation),
                 "closed_reason": "buyer_stop" if self.closed else None,
                 "decision_source": decision_source, "decision_reason": decision_reason}
 

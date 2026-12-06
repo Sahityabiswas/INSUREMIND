@@ -1,6 +1,8 @@
 asr:
   model_path: .runtime/speech/vosk-model-small-en-us-0.15
   min_confidence: 0.55
+  tone_deadline_seconds: 0.25
+  amount_confidence: 0.80
   max_audio_seconds: 30
 tts:
   backend: windows_sapi

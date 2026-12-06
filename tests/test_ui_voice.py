@@ -196,13 +196,29 @@ def test_synthesis_failure_releases_only_its_lock(monkeypatch):
 
 
 def test_temporary_speech_errors_have_machine_readable_codes(demo_url, monkeypatch):
-    def busy(*args):
+    def busy(*args, **kwargs):
         raise APIError(503, "Speech synthesis is busy.", code="synthesis_busy")
     monkeypatch.setattr(SessionStore, "speak", busy)
     with pytest.raises(HTTPError) as error:
         request(demo_url + "/api/sessions/test/speech", {"turn": 1})
     assert error.value.code == 503
     assert json.load(error.value) == {"error": "Speech synthesis is busy.", "code": "synthesis_busy"}
+
+
+def test_speech_endpoint_returns_wav_and_synthesis_header(demo_url, monkeypatch):
+    def synthesize(self, text, path):
+        path.write_bytes(wav_bytes())
+
+    monkeypatch.setattr("src.speech.WindowsTTS.synthesize", synthesize)
+    session = request(demo_url + "/api/sessions", {"generator": "template", "policy": "rule", "nlp_backend": "nb"})
+    base = f"{demo_url}/api/sessions/{session['id']}"
+    request(base + "/messages", {"message": "Please stop.", "request_id": "one"})
+    playback = Request(base + "/speech", b'{"turn":1}', {"Content-Type": "application/json"})
+    with urlopen(playback, timeout=10) as response:
+        assert response.read() == wav_bytes()
+        assert response.headers.get_content_type() == "audio/wav"
+        metric, duration = response.headers["Server-Timing"].split(";dur=")
+        assert metric == "tts" and float(duration) >= 0
 
 
 def test_api_speech_assets_and_recorded_results(demo_url):

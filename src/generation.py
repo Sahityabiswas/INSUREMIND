@@ -11,8 +11,12 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from .common import ACTION_TO_STRATEGY, STRATEGY_TO_ACTION
 from .sales_phrases import PAUSE_PHRASES, sales_wording
-from .state_products import recommend, validate_claim
-from .dialogue_flow import QUESTIONS, QUESTION_GUIDANCE
+from .state_products import insured_amount, recommend, validate_claim
+from .dialogue_flow import NEGOTIATION_TASKS, QUESTIONS, QUESTION_GUIDANCE
+from .advisor_case import WRITTEN_QUOTES, quote_reply
+from .health_reference import REFERENCE_TASK, reference_reply
+from .negotiation_policy import STRATEGY_TASK, strategy_reply
+from .sandbox_insurer import SALES_TASK, sales_reply
 
 GENERATORS = ("template", "ollama", "hybrid", "hosted")
 OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
@@ -39,6 +43,8 @@ TASK_GUIDANCE = {
     "initial_discovery": "Ask what coverage amount the buyer wants and whether they already have a policy. Do not offer a follow-up yet.",
     "clarify_amount": "Ask whether the buyer's supplied amount means desired coverage or premium budget. If budget, ask monthly or yearly. You may refer to their amount only to clarify; never treat it as a quoted payment.",
     "explain_payment": "Explain that the synthetic catalogue has premium bands only, no rupee quotes or billing schedule. You cannot calculate an exact payment. A verified insurer quote is needed. Do not invent a price.",
+    "clarify_price_priority": "Acknowledge their affordability concern and ask one question about which matters more, keeping the coverage they want or lowering their premium budget. Make no price or savings claim.",
+    "compare_external_offer": "Ask for the other insurer's written quote and terms to compare the same benefits, exclusions and premium. A price match requires insurer confirmation. Do not claim to match or beat the offer.",
 }
 TASK_TEMPLATES = {
     "initial_discovery": "How much coverage are you looking for, and do you already have an insurance policy?",
@@ -48,7 +54,8 @@ TASK_TEMPLATES = {
 TASK_TEMPLATES["clarify_need"] = "I have not identified the type of cover yet. What type of insurance are you looking for?"
 TASK_TEMPLATES.update({"discovery_" + key: value for key, value in QUESTIONS.items()})
 GUIDED_TASKS = {"clarify_need", "guided_review", "handoff_summary", *("discovery_" + key for key in QUESTIONS)}
-LIVE_FIXED_TASKS = (GUIDED_TASKS - {"clarify_need"}) | PAUSE_PHRASES.keys() | {"explain_payment"}
+FIXED_NEGOTIATION_TASKS = {"budget_ceiling", "keep_cover", "compare_lower_cover"}
+LIVE_FIXED_TASKS = (GUIDED_TASKS - {"clarify_need"}) | PAUSE_PHRASES.keys() | {"explain_payment", REFERENCE_TASK, WRITTEN_QUOTES, STRATEGY_TASK, SALES_TASK} | FIXED_NEGOTIATION_TASKS
 LIVE_WORDING = (
     "You are an insurance adviser. Answer the latest buyer message directly in at most two short sentences. "
     "Follow the task, use only the listed demo policy facts, and ask at most one useful question. "
@@ -329,7 +336,17 @@ def validate_response(text, facts, history=(), customer_text="", task=None, clar
         task_violations.append("missing_price_limitation")
     if task == "explain_payment" and re.search(r"\d", text):
         task_violations.append("unverified_payment_amount")
-    repeat_allowed = task in GUIDED_TASKS or task in PAUSE_PHRASES
+    if task == "clarify_price_priority" and (
+            text.count("?") != 1 or not re.search(r"\b(?:cover|coverage)\b", text, re.I)
+            or not re.search(r"\b(?:cost|budget|premium|spend|pay)\b", text, re.I)
+            or not re.search(r"\bor\b", text, re.I)):
+        task_violations.append("missing_price_tradeoff")
+    if task == "compare_external_offer":
+        if not re.search(r"\b(?:quote|written terms|policy terms)\b", text, re.I):
+            task_violations.append("missing_external_quote")
+        if re.search(r"\b(?:i|we)(?: (?:can|will|could)|['’]ll) (?:match|beat|guarantee|discount)\b", text, re.I):
+            task_violations.append("unverified_concession")
+    repeat_allowed = task in GUIDED_TASKS or task in PAUSE_PHRASES or task in FIXED_NEGOTIATION_TASKS or task in (REFERENCE_TASK, WRITTEN_QUOTES, STRATEGY_TASK, SALES_TASK)
     if task in GUIDED_TASKS - {"guided_review", "handoff_summary"} and text.count("?") != 1:
         task_violations.append("expected_one_question")
     return {**check, "ok": check["ok"] and bool(text.strip()) and (not repeated or repeat_allowed) and not role_violations and not task_violations,
@@ -337,9 +354,68 @@ def validate_response(text, facts, history=(), customer_text="", task=None, clar
             "repeated": repeated, "role_violations": list(dict.fromkeys(role_violations)), "task_violations": task_violations}
 
 
+def negotiation_reply(task, state, facts):
+    if task == "clarify_price_priority":
+        return "I understand the cost concern. Which matters more to you right now, keeping the coverage you want or lowering your premium budget?"
+    if task == "compare_external_offer":
+        return "Could you share the other insurer's written quote and policy terms so we can compare cover, exclusions, and premium? A price match would need insurer confirmation."
+    cap = state.get("premium_budget")
+    if task == "budget_ceiling":
+        if cap and cap["period"] == "unknown":
+            return "I can use that as your premium budget. Is it a monthly or annual spending limit?"
+        return "I’ll use that as your premium limit. A written insurer quote is needed to see which options fit it."
+    if task == "keep_cover":
+        if not cap:
+            return "Let’s keep your coverage goal in place and check written quotes for it. What monthly or annual premium limit would you like to use?"
+        if cap["period"] == "unknown":
+            return "We can keep your coverage goal while comparing quotes. Is your premium limit monthly or annual?"
+        return "We can keep your coverage goal and premium limit in place. The next step would be to check a written insurer quote against both."
+    if not facts:
+        if state.get("need") == "GENERAL_FINANCIAL_PROTECTION":
+            return "What type of insurance cover would you like to compare?"
+        if state.get("age") is None:
+            return "What is your age? I can use it to check which demo options qualify for the comparison."
+        return "The demo catalogue does not have a comparable lower-cover option for those details. Which coverage requirement would you like to review?"
+    reference, lower = facts
+    sentences = [
+        f"In the demo catalogue, {lower['product_id']} lists {lower['sum_insured']} of cover in the {lower['premium']} premium band. "
+        f"{reference['product_id']} lists {reference['sum_insured']} in the {reference['premium']} premium band."
+    ]
+    lost = [benefit for benefit in reference["benefits"] if benefit not in lower["benefits"]]
+    additional = [item for item in lower["exclusions"] if item not in reference["exclusions"]]
+    if lost:
+        sentences.append(f"The lower option omits the listed {', '.join(lost)} benefit.")
+    if additional:
+        sentences.append(f"It also lists {', '.join(additional)} as an additional exclusion." if len(additional) == 1
+                         else f"It also lists {', '.join(additional)} as additional exclusions.")
+    if state.get("coverage_target") is not None and insured_amount(lower) < state["coverage_target"]:
+        sentences.append("That lower option falls below the coverage target you gave.")
+    return " ".join(sentences)
+
+
 def verified_fallback(action, facts, state, history, customer_text, wording=()):
     task = state.get("dialogue_task")
+    if task == REFERENCE_TASK:
+        return reference_reply(state["insurer_reference"]), False
+    if task == SALES_TASK:
+        reply = sales_reply(state["sandbox_sales"], facts)
+        if validate_response(reply, facts, history, customer_text, task, live=True)["ok"]:
+            return reply, False
+        return "You can review those details in the Advisor workspace.", True
+    if task == STRATEGY_TASK:
+        reply = strategy_reply(action, state["quote_strategy"], state)
+        if validate_response(reply, facts, history, customer_text, task, live=True)["ok"]:
+            return reply, False
+        return "The Advisor workspace lists the quote figures and the terms that still need review.", True
+    if task == WRITTEN_QUOTES:
+        reply = quote_reply(facts, compare_gaps=state["compare_policy_gaps"],
+                            monthly_requested=state["written_monthly_requested"])
+        if validate_response(reply, facts, history, customer_text, task)["ok"]:
+            return reply, False
+        return "The Advisor workspace shows the entered quote figures and the checks still needed.", True
     primary = TASK_TEMPLATES.get(task, template_response(action, facts))
+    if task in NEGOTIATION_TASKS:
+        primary, wording = negotiation_reply(task, state, facts), ()
     question = state.get("buyer_question") if task is None else None
     if question in QUESTION_FALLBACKS:
         primary, wording = QUESTION_FALLBACKS[question], ()
@@ -365,6 +441,10 @@ def verified_fallback(action, facts, state, history, customer_text, wording=()):
         candidates.extend([
             "Are you describing the insurance coverage amount or the amount you can spend on premiums? For a premium budget, what is the billing period?",
             "Should I treat your amount as desired cover or as a premium budget? Would that budget be monthly or annual?"])
+    elif task == "clarify_price_priority":
+        candidates.append("Let’s focus on what matters most to you. Would you rather keep your coverage goal or explore a lower premium budget?")
+    elif task == "compare_external_offer":
+        candidates.append("Could we compare the written policy terms and quote from each insurer on the same basis? Any price concession would need insurer confirmation.")
     elif facts:
         product = facts[0]
         candidates.extend([
@@ -406,6 +486,8 @@ def live_prompt(action, state, facts):
         guidance = TASK_GUIDANCE.get(task, "Answer the buyer's latest concern using the selected strategy. Continue from what they already shared.")
     known = {key: state[key] for key in ("need", "budget", "objection", "communication_style")
              if state.get(key) not in (None, "unknown", "NONE")}
+    if task in NEGOTIATION_TASKS:
+        known.pop("budget", None)
     if state.get("existing_coverage") not in (None, "unknown"):
         known["has_existing_cover"] = state["existing_coverage"] != "none"
     if state.get("coverage_target") is not None:
@@ -426,9 +508,22 @@ class ResponseGenerator:
         history = tuple(history)[-5:]
         action = STRATEGY_TO_ACTION.get(action, action)
         strategy = ACTION_TO_STRATEGY[action]
-        facts = recommend(state.get("need", "GENERAL_FINANCIAL_PROTECTION"),
-                          state.get("budget", "unknown"), state.get("age", 35), state.get("coverage_target")) if action in PRODUCT_ACTIONS and state.get("age", 35) is not None else []
         task = state.get("dialogue_task")
+        if task == REFERENCE_TASK:
+            facts = state["insurer_reference"]["facts"]
+        elif task == WRITTEN_QUOTES:
+            facts = state["written_quote_options"]
+        elif task == STRATEGY_TASK:
+            facts = state["quote_strategy"]["facts"]
+        elif task == SALES_TASK:
+            facts = state["sandbox_sales"].get("facts", [])
+        elif task == "compare_lower_cover":
+            facts = state["negotiation_options"]
+        elif action in PRODUCT_ACTIONS and not state.get("health_reference_active") and state.get("age", 35) is not None:
+            facts = recommend(state.get("need", "GENERAL_FINANCIAL_PROTECTION"),
+                              state.get("budget", "unknown"), state.get("age", 35), state.get("coverage_target"))
+        else:
+            facts = []
         scenario, wording = sales_wording(action, state) if self.sales_phrases and (facts or task or action not in PRODUCT_ACTIONS) else (None, ())
         fallback, recovered = verified_fallback(action, facts, state, history, customer_text, wording)
         text, source, error, rejected = fallback, "template", None, False
@@ -444,7 +539,9 @@ class ResponseGenerator:
             deterministic = fixed_task or action in ("DISCOVER_NEEDS", "ASK_CLARIFYING_QUESTION", "RESPECT_REJECTION") or task in TASK_GUIDANCE
             attempt_llm = action != "RESPECT_REJECTION" and not fixed_task and (self.provider == "ollama" or hybrid_routing and not deterministic)
             route = "deterministic_task" if fixed_task or hybrid_routing and deterministic else "template_configured"
-        reason = "structured_buyer_step" if route == "deterministic_task" else "template_mode"
+        reason = {REFERENCE_TASK: "published_insurer_reference", WRITTEN_QUOTES: "entered_written_quote",
+                  STRATEGY_TASK: "quote_guided_negotiation", SALES_TASK: "sandbox_sales_workflow"}.get(
+            task, "structured_buyer_step" if route == "deterministic_task" else "template_mode")
         llm_start, llm_seconds, metrics = None, 0.0, {}
         if attempt_llm:
             llm_start = time.perf_counter()

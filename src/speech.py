@@ -14,9 +14,13 @@ import wave
 import numpy as np
 
 from .spoken_numbers import normalize_english_numbers
+from .voice_turns import (
+    AMOUNT_CONFIDENCE, amount_checks, apply_confirmation, clarification_answer, clarification_prompt, spoken_response,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE_RATE = 16000
+TONE_DEADLINE_SECONDS = 0.25
 
 
 class SpeechError(RuntimeError):
@@ -79,6 +83,7 @@ class Transcript:
     asr_seconds: float
     model: str
     number_normalizer: str | None = None
+    word_confidences: tuple[float, ...] = ()
 
 
 class VoskASR:
@@ -143,7 +148,8 @@ class VoskASR:
         return Transcript(text, normalize_spoken_text(text),
                           float(np.mean([w["conf"] for w in words])) if words else 0.0,
                           duration, time.perf_counter() - start, self.model_name,
-                          "text2num" if _native_number_normalizer() else "python_fallback")
+                          "text2num" if _native_number_normalizer() else "python_fallback",
+                          tuple(float(word["conf"]) for word in words))
 
 
 class WindowsTTS:
@@ -214,54 +220,112 @@ def play_audio(path, device=None):
         sd.stop()
 
 
-def recognize_audio(asr, path, min_confidence=0.55):
+def recognize_audio(asr, path, min_confidence=0.55, amount_confidence=AMOUNT_CONFIDENCE, *,
+                    is_confirmation=False, tone_deadline=TONE_DEADLINE_SECONDS):
     from .nlp import stop_requested
     from .acoustic_emotion import analyze_audio
+    asr_started = time.perf_counter()
     try:
         transcript = asr.transcribe(path)
-        accepted = transcript.confidence >= min_confidence or stop_requested(transcript.normalized_text)
-        return {"accepted": accepted, "transcript": asdict(transcript),
-                "acoustic_emotion": {"status": "skipped_stop", "source": "audio_waveform"} if stop_requested(transcript.normalized_text) else analyze_audio(path),
-                "spoken_text": None if accepted else "I could not hear that clearly. Please repeat or use the text interface."}
+        asr_seconds = time.perf_counter() - asr_started
+        stop = stop_requested(transcript.normalized_text)
+        heard = transcript.confidence >= min_confidence
+        checks = amount_checks(transcript, amount_confidence) if heard and not stop and not is_confirmation else []
+        accepted = stop or (heard and not checks)
+        data = asdict(transcript)
+        data.pop("word_confidences")
+        acoustic = {"status": "skipped_stop", "source": "audio_waveform"} if stop else None
+        tone_seconds = 0.0
+        if not stop and not is_confirmation and accepted:
+            tone_started = time.perf_counter()
+            acoustic = analyze_audio(path, deadline_seconds=tone_deadline) if tone_deadline else {
+                "status": "disabled", "source": "audio_waveform", "used_for_policy": False,
+            }
+            tone_seconds = time.perf_counter() - tone_started
+        elif checks:
+            acoustic = {"status": "skipped_confirmation", "source": "audio_waveform"}
+        return {"accepted": accepted, "transcript": data, "acoustic_emotion": acoustic,
+                "pending_amount_checks": checks, "asr_seconds": asr_seconds, "tone_wait_seconds": tone_seconds,
+                "spoken_text": clarification_prompt(checks[0]) if checks else None if accepted else
+                "I could not hear that clearly. Please repeat or use the text interface."}
     except NoSpeechError:
         return {"accepted": False, "transcript": None,
+                "asr_seconds": time.perf_counter() - asr_started, "tone_wait_seconds": 0.0,
                 "spoken_text": "I did not catch any speech. Please repeat or use the text interface."}
 
 
 class VoiceSession:
-    def __init__(self, conversation, asr, tts, min_confidence=0.55):
-        if not 0 <= min_confidence <= 1:
+    def __init__(self, conversation, asr, tts, min_confidence=0.55, amount_confidence=AMOUNT_CONFIDENCE, *,
+                 tone_deadline=TONE_DEADLINE_SECONDS):
+        if not 0 <= min_confidence <= 1 or not 0 <= amount_confidence <= 1:
             raise ValueError("Confidence threshold must be in [0, 1]")
         self.conversation, self.asr, self.tts = conversation, asr, tts
         self.min_confidence = min_confidence
+        if not 0 <= tone_deadline <= 1:
+            raise ValueError("Voice tone deadline must be between 0 and 1 seconds")
+        self.amount_confidence = amount_confidence
+        self.tone_deadline = tone_deadline
 
-    def reply_audio(self, audio_path, output_path):
+    def interpret(self, audio_path, *, review=False, prior_review=None):
+        from .nlp import stop_requested
+        recognized = recognize_audio(self.asr, audio_path, self.min_confidence, self.amount_confidence,
+                                     is_confirmation=prior_review is not None, tone_deadline=self.tone_deadline)
+        heard = recognized["transcript"]
+        if heard and stop_requested(heard["normalized_text"]):
+            return recognized
+        if prior_review is not None:
+            checks = prior_review["pending_amount_checks"]
+            answer = clarification_answer(heard, checks[0], self.amount_confidence)
+            confirmed = list(prior_review.get("confirmed_audio_fields", []))
+            draft_text = prior_review["draft_text"]
+            if answer is not None:
+                confirmed.append(checks[0]["field"])
+                draft_text, checks = apply_confirmation(draft_text, checks, answer)
+            recognized.update(transcript=prior_review["transcript"], acoustic_emotion=prior_review.get("acoustic_emotion"),
+                              draft_text=draft_text, confirmed_audio_fields=confirmed, pending_amount_checks=checks,
+                              accepted=not checks, spoken_text=clarification_prompt(checks[0]) if checks else None)
+        checks = recognized.get("pending_amount_checks", [])
+        if recognized["transcript"] and (review or checks or not recognized["accepted"]):
+            recognized.setdefault("draft_text", recognized["transcript"]["normalized_text"])
+            recognized.update(review=True, review_reason="critical_amount" if checks else
+                              "user_requested" if recognized["accepted"] else "low_confidence")
+            if checks:
+                recognized["clarification"] = {"field": checks[0]["field"], "issue": checks[0]["issue"],
+                                                "prompt": clarification_prompt(checks[0])}
+        return recognized
+
+    def reply_audio(self, audio_path, output_path, *, review=False, prior_review=None):
         if self.conversation.closed:
             raise RuntimeError("This conversation is closed")
         if Path(audio_path).resolve() == Path(output_path).resolve():
             raise ValueError("Input audio and response audio must have different paths")
         start = time.perf_counter()
-        recognized = recognize_audio(self.asr, audio_path, self.min_confidence)
+        recognized = self.interpret(audio_path, review=review, prior_review=prior_review)
         accepted, transcript = recognized["accepted"], recognized["transcript"]
         response, text = None, recognized["spoken_text"]
-        if accepted:
+        accepted_text = recognized.get("draft_text", transcript["normalized_text"] if transcript else None)
+        decision_seconds = 0.0
+        if accepted and not recognized.get("review"):
+            decision_started = time.perf_counter()
             acoustic = recognized.get("acoustic_emotion")
-            response = self.conversation.reply(transcript["normalized_text"], acoustic=acoustic)
-            text = response["text"] if response["validation"]["ok"] else "I cannot verify that response. Please use the text interface for clarification."
+            response = self.conversation.reply(accepted_text, acoustic=acoustic)
+            text = spoken_response(response)
+            decision_seconds = time.perf_counter() - decision_started
         generation_seconds = time.perf_counter() - start
         tts_start = time.perf_counter()
         audio, tts_error = None, None
         try:
-            if self.tts is not None:
+            if self.tts is not None and text:
                 audio = self.tts.synthesize(text, output_path)
         except (SpeechError, OSError) as exc:
             tts_error = str(exc)
-        return {"accepted": accepted, "transcript": transcript,
-                "acoustic_emotion": recognized.get("acoustic_emotion"),
+        return {**recognized, "accepted_text": accepted_text if response is not None else None,
                 "response": response, "spoken_text": text, "audio_path": audio,
                 "tts_error": tts_error, "closed": self.conversation.closed,
                 "timing": {"asr_and_response_seconds": generation_seconds,
-                           "tts_seconds": time.perf_counter() - tts_start,
+                           "asr_seconds": recognized["asr_seconds"], "tone_wait_seconds": recognized["tone_wait_seconds"],
+                            "decision_seconds": decision_seconds,
+                            "tts_seconds": time.perf_counter() - tts_start if self.tts is not None and text else None,
                            "total_seconds": time.perf_counter() - start}}
 
 

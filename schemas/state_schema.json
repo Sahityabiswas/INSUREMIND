@@ -38,6 +38,20 @@
     "trust": { "type": "number", "minimum": 0, "maximum": 1 },
     "engagement": { "type": "number", "minimum": 0, "maximum": 1 },
     "satisfaction": { "type": "number", "minimum": 0, "maximum": 1 },
-    "turn_count": { "type": "integer", "minimum": 0 }
+    "turn_count": { "type": "integer", "minimum": 0 },
+    "coverage_target": { "type": ["number", "null"], "exclusiveMinimum": 0 },
+    "premium_budget": {
+      "type": ["object", "null"],
+      "required": ["value", "period"],
+      "properties": {
+        "value": { "type": "number", "exclusiveMinimum": 0 },
+        "period": { "enum": ["monthly", "annual", "unknown"] },
+        "currency": { "enum": ["INR", "unspecified", "other"] }
+      }
+    },
+    "sales_focus": {"enum": ["payment", "value", "competing_quote", null]},
+    "agent_questions": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
+    "last_agent_question": { "type": ["string", "null"] },
+    "pending_agent_question": { "type": ["string", "null"] }
   }
 }

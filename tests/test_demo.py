@@ -79,8 +79,11 @@ def test_demo_isolated_sessions_and_message_limits():
 
 
 def test_demo_product_eligibility_and_local_security(demo_url):
-    products = request(demo_url + "/api/products?age=35&budget=low&need=FAMILY_HEALTH")["products"]
+    catalogue = request(demo_url + "/api/products?age=35&budget=low&need=FAMILY_HEALTH")
+    products = catalogue["products"]
     assert [product["product_id"] for product in products if product["eligible"]] == ["HLTH-5L"]
+    assert catalogue["insurer_reference"]["uin"] == "NBHHLIP27054V032627"
+    assert "prospectus" in catalogue["insurer_reference"]
     assert not any(product["eligible"] for product in request(demo_url + "/api/products?age=99&need=RETIREMENT")["products"])
     with pytest.raises(HTTPError) as blocked:
         request(demo_url + "/api/sessions", {}, {"Origin": "https://untrusted.example"})
@@ -91,6 +94,19 @@ def test_demo_product_eligibility_and_local_security(demo_url):
     with pytest.raises(HTTPError) as unknown:
         request(demo_url + "/../README.md")
     assert unknown.value.code == 404
+
+
+def test_demo_published_rates_are_in_session_history(demo_url):
+    from tests.test_health_reference import FAMILY
+
+    session = request(demo_url + "/api/sessions", {"pipeline": "text", "policy": "rule", "generator": "template",
+                                                  "nlp_backend": "nb"})
+    session_url = f"{demo_url}/api/sessions/{session['id']}"
+    opening = FAMILY.replace("published premiums for family health insurance", "published family health premiums")
+    result = request(session_url + "/messages", {"message": opening, "request_id": "published"})["response"]
+    assert result["validation"]["ok"]
+    assert result["facts"][0]["annual_base_premium"] == 23500
+    assert request(session_url)["history"][0]["response"]["state"]["coverage_target"] == 1_000_000
 
 
 def test_demo_assets_and_measured_results(demo_url):

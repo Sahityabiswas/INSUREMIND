@@ -1,8 +1,38 @@
 "use strict";
 
+class SpeechEndpoint {
+  constructor() {
+    this.voiced = 0;
+    this.quiet = 0;
+    this.finished = false;
+  }
+
+  observe(rms, seconds) {
+    if (this.finished) return false;
+    if (rms >= 0.012) {
+      this.voiced += seconds;
+      this.quiet = 0;
+    } else {
+      this.quiet += seconds;
+      if (this.voiced >= 0.18 && this.quiet >= 1.15) {
+        this.finished = true;
+        return true;
+      }
+      if (this.voiced < 0.18 && this.quiet >= 0.25) this.voiced = 0;
+    }
+    return false;
+  }
+}
+
 // Audio stays local: the browser produces PCM WAV, and the server runs Vosk.
 class LocalRecorder {
-  constructor(onLevel) { this.onLevel = onLevel; this.cancelled = false; this.chunks = []; }
+  constructor(onLevel, onPause = null) {
+    this.onLevel = onLevel;
+    this.onPause = onPause;
+    this.cancelled = false;
+    this.chunks = [];
+    this.endpoint = new SpeechEndpoint();
+  }
 
   async start() {
     this.cancelled = false;
@@ -21,6 +51,7 @@ class LocalRecorder {
         this.chunks.push(data);
         const rms = Math.sqrt(data.reduce((sum, value) => sum + value * value, 0) / data.length);
         this.onLevel(Math.min(1, rms * 8));
+        if (this.onPause && this.endpoint.observe(rms, data.length / this.rate)) this.onPause();
       };
       this.source = this.context.createMediaStreamSource(this.stream);
       this.mute = this.context.createGain();
@@ -75,3 +106,4 @@ class LocalRecorder {
   }
 }
 window.LocalRecorder = LocalRecorder;
+window.SpeechEndpoint = SpeechEndpoint;
