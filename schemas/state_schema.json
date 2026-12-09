@@ -49,7 +49,17 @@
         "currency": { "enum": ["INR", "unspecified", "other"] }
       }
     },
-    "sales_focus": {"enum": ["payment", "value", "competing_quote", null]},
+    "sales_focus": {"enum": ["payment", "value", "competing_quote", "deductible", null]},
+    "price_concerns": {"type": "array", "items": {"enum": ["payment", "value", "competing_quote", "deductible"]}, "uniqueItems": true},
+    "deductible_preference": {"enum": ["lower", "flexible", null]},
+    "deductible_limit": {
+      "type": ["object", "null"],
+      "required": ["value", "currency"],
+      "properties": {
+        "value": {"type": "number", "minimum": 0},
+        "currency": {"enum": ["INR", "unspecified", "other"]}
+      }
+    },
     "agent_questions": { "type": "array", "items": { "type": "string" }, "uniqueItems": true },
     "last_agent_question": { "type": ["string", "null"] },
     "pending_agent_question": { "type": ["string", "null"] }

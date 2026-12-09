@@ -422,6 +422,65 @@ The browser check uses `DEMO_SANDBOX_SALES_ONLY=1` against the checkpoint-enable
 A live insurer rollout needs an approved partner product, quote and application API contracts,
 and approval for the buyer-facing workflow.
 
+### Negotiation quality experiment
+
+The negotiation policy distinguishes the premium ceiling from an annual deductible limit. A buyer
+can say **The monthly payment worries me and I am worried about a high deductible.** If the agent
+asks for a maximum deductible, answer **INR 6000**. The two limits are checked independently.
+The Advisor workspace shows which quote terms fit, exceed a limit, or need source confirmation.
+A quote that exceeds either firm limit or lacks a required deductible cannot advance to a
+sandbox application.
+
+On an open price objection, PPO picks from permitted actions. The reply renderer binds premiums
+and deductibles to the quote that supplied them. **Hybrid**, **Local LLM**, and **Hosted API**
+can pick a brief approved opening for that action. This phrasing request contains generic
+choices and a concern label. Quote amounts, buyer messages and transcripts stay in the
+reply renderer for this step. A missing provider or invalid choice leaves the verified reply
+available. Direct quote questions, buyer pauses, and application confirmations use their
+documented workflow.
+
+Use the verified 158-input checkpoint included with the repository. Run from the project root after
+setup. The Naive Bayes baseline and regex extractor avoid the optional transformer dependencies for
+this demo, while PPO still selects the quote negotiation strategy.
+
+~~~powershell
+$env:INSURANCE_NLP_BACKEND = "nb"
+$env:INSURANCE_ENTITY_BACKEND = "regex"
+$env:INSURANCE_QUOTE_PPO_CHECKPOINT = "results/negotiation_quality/ppo_quote.npz"
+& '..\term_project\Scripts\python.exe' demo_server.py --port 8797 --no-start-ollama
+~~~
+
+On held-out synthetic cases, both rules and the new PPO met the expected outcome in 96/96 written
+quotes, 48/48 sandbox cases and 84/84 hard cases. The earlier PPO met 60/84 hard-case outcomes in the
+same replay. The selected checkpoint used zero human advisor rankings. See the [PPO evaluation](results/negotiation_quality/report.json),
+[earlier checkpoint replay](results/negotiation_quality/legacy_comparison.json), and
+[language classification metrics](results/metrics/classification_metrics.json).
+
+Train and compare rules and PPO on the written quote, sandbox sale and harder negotiation suites.
+
+~~~powershell
+$env:INSURANCE_NLP_BACKEND = "nb"
+$env:INSURANCE_ENTITY_BACKEND = "regex"
+& '..\term_project\Scripts\python.exe' train_quote_negotiation.py --quality-negotiation
+$env:INSURANCE_QUOTE_PPO_CHECKPOINT = ".runtime/negotiation_quality/ppo_quote.npz"
+& '..\term_project\Scripts\python.exe' demo_server.py --port 8797
+~~~
+
+See `.runtime/negotiation_quality/report.json` for separate held-out outcomes, repeated questions,
+source checks, constraint violations, and stops. The new quote checkpoint takes 158 inputs.
+The runtime can also load the earlier 149-input checkpoint. The browser check uses
+`DEMO_NEGOTIATION_QUALITY_ONLY=1` against a checkpoint-enabled preview.
+
+Export fictional cases for an insurance advisor to rank. Fill each reviewed row's
+`ranked_moves` with the preferred move IDs in order, then provide the completed file with
+`--advisor-rankings`. Review rows warm-start PPO and use different scenario seeds from the
+reported held-out cases. The report records the number of actual review rows used.
+
+~~~powershell
+& '..\term_project\Scripts\python.exe' train_quote_negotiation.py --export-advisor-review .runtime/negotiation_quality/advisor-review.json
+& '..\term_project\Scripts\python.exe' train_quote_negotiation.py --quality-negotiation --advisor-rankings .runtime/negotiation_quality/advisor-review.json
+~~~
+
 ### Verification
 
 ```powershell

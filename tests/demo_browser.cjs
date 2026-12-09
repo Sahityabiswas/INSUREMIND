@@ -190,6 +190,32 @@ async function main() {
     await noOverflow();
     console.log("PASS sandbox quote, objection, quote-specific permission, submission and simulated issuance at desktop and mobile widths");
   }
+  async function checkNegotiationQuality() {
+    await send("I need family health insurance with coverage of 10 lakh. We are 2 adults and 1 child. The eldest adult is 35. Our budget is INR 2000/month.");
+    await page.locator("[data-view=advisor].nav-button").click();
+    await page.getByRole("button", {name: "Get sandbox quotes"}).click();
+    await page.getByText("Sandbox quotes are ready for review.", {exact: true}).waitFor();
+    await page.locator("[data-view=conversation].nav-button").click();
+    await send("Please compare the sandbox quotes.");
+    const concern = await send("The monthly payment worries me and I am worried about a high deductible.");
+    assert.equal(concern.response.decision_source, "negotiation_ppo");
+    assert.equal(concern.response.policy_state_dim, 158);
+    assert.equal(concern.response.asked_question, "deductible_limit");
+    const answer = await send("INR 6000.");
+    assert.equal(answer.response.state.deductible_limit.value, 6000);
+    assert.equal(answer.response.state.premium_budget.value, 2000);
+    assert.equal(answer.response.negotiation_move, "explain_quote");
+    assert.equal(answer.response.facts.length, 1);
+    assert.equal(answer.response.facts[0].deductible_fit, true);
+    await noOverflow();
+    await page.setViewportSize({width: 390, height: 844});
+    await page.locator("[data-view=advisor].nav-button").click();
+    await page.locator("#advisor-buyer").getByText("Annual deductible limit", {exact: true}).waitFor();
+    assert.equal(await page.getByText("Above buyer limit", {exact: true}).count(), 1);
+    assert.equal(await page.getByText("Within buyer limit", {exact: true}).count(), 1);
+    await noOverflow();
+    console.log("PASS simultaneous price concerns, PPO deductible question, and dual quote-fit checks");
+  }
   function nextSpeech(timeout) {
     return page.waitForResponse((response) => response.url().endsWith("/speech"), {timeout}).catch((error) => error);
   }
@@ -222,13 +248,15 @@ async function main() {
     }
     const quotePPO = process.env.DEMO_QUOTE_PPO_ONLY === "1";
     const sandboxSales = process.env.DEMO_SANDBOX_SALES_ONLY === "1";
-    if (process.env.DEMO_REFERENCE_ONLY === "1" || process.env.DEMO_ADVISOR_ONLY === "1" || quotePPO || sandboxSales) {
+    const quality = process.env.DEMO_NEGOTIATION_QUALITY_ONLY === "1";
+    if (process.env.DEMO_REFERENCE_ONLY === "1" || process.env.DEMO_ADVISOR_ONLY === "1" || quotePPO || sandboxSales || quality) {
       await page.locator("[data-pipeline='text']").click();
-      await page.locator(quotePPO || sandboxSales ? "[data-policy='ppo']" : "[data-policy='rule']").click();
+      await page.locator(quotePPO || sandboxSales || quality ? "[data-policy='ppo']" : "[data-policy='rule']").click();
       await page.locator("#nlp-backend").selectOption("nb");
       await page.locator("[data-generator='template']").click();
       await apply();
-      if (sandboxSales) await checkSandboxSales();
+      if (quality) await checkNegotiationQuality();
+      else if (sandboxSales) await checkSandboxSales();
       else if (process.env.DEMO_ADVISOR_ONLY === "1" || quotePPO) await checkAdvisorWorkflow(quotePPO);
       else await checkPublishedRates();
       return;

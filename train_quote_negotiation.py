@@ -13,6 +13,8 @@ from src.common import ACTIONS
 from src.conversation import ConversationSession
 from src.negotiation_policy import QUOTE_STRATEGY_STATE_DIM, STRATEGY_TASK, rule_strategy
 from src.sales_sim_env import SALES_SCENARIOS, SandboxSalesEnv
+from src.quality_negotiation_env import QUALITY_CASES, QualityNegotiationEnv
+from src.advisor_rankings import advisor_warm_start, export_review, ranked_examples
 
 
 CASES = ("fits", "missing_budget", "missing_period", "missing_monthly", "above_cap", "tradeoff",
@@ -142,26 +144,29 @@ class QuoteNegotiationEnv(gym.Env):
 
 
 class MixedNegotiationEnv(gym.Env):
-    def __init__(self):
+    def __init__(self, *, quality=False):
         self.quote_env = QuoteNegotiationEnv()
-        self.sales_env = SandboxSalesEnv()
+        self.environments = [self.quote_env, SandboxSalesEnv()]
+        if quality:
+            self.environments.extend([QualityNegotiationEnv(), QualityNegotiationEnv()])
         self.observation_space = self.quote_env.observation_space
         self.action_space = self.quote_env.action_space
 
     def reset(self, *, seed=None, options=None):
         super().reset(seed=seed)
-        self.active = self.sales_env if self.np_random.random() < 0.5 else self.quote_env
+        self.active = self.environments[int(self.np_random.integers(len(self.environments)))]
         return self.active.reset(seed=seed)
 
     def step(self, action):
         return self.active.step(action)
 
 
-def evaluate(model, evaluation_seed, cases_per_type, *, sales=False):
-    env = SandboxSalesEnv() if sales else QuoteNegotiationEnv()
+def evaluate(model, evaluation_seed, cases_per_type, *, sales=False, quality=False):
+    env, cases = ((QualityNegotiationEnv(), QUALITY_CASES) if quality else
+                  (SandboxSalesEnv(), SALES_SCENARIOS) if sales else (QuoteNegotiationEnv(), CASES))
     rng = np.random.default_rng(evaluation_seed)
     outputs = {}
-    for case in SALES_SCENARIOS if sales else CASES:
+    for case in cases:
         outcomes = []
         for _ in range(cases_per_type):
             obs, info = env.reset(seed=int(rng.integers(1_000_000, 2_000_000)), options={"case": case})
@@ -176,7 +181,7 @@ def evaluate(model, evaluation_seed, cases_per_type, *, sales=False):
                 episode_reward += reward
             outcomes.append({"resolved": info["success"], "reward": episode_reward,
                              "stop_respected": info["stop_respected"], "turns": list(env.turns),
-                             **({"outcome": info["outcome"]} if sales else {})})
+                             **({"outcome": info["outcome"]} if sales or quality else {})})
         outputs[case] = outcomes
     outcomes = [case for group in outputs.values() for case in group]
     turns = [turn for episode in outcomes for turn in episode["turns"]]
@@ -187,7 +192,8 @@ def evaluate(model, evaluation_seed, cases_per_type, *, sales=False):
             "constraint_violations": sum(not turn["constraints_retained"] for turn in turns),
             "stops_respected": sum(item["stop_respected"] for item in outcomes),
             "strategy_counts": dict(Counter(turn["move"] for turn in turns)),
-            **({"outcomes": dict(Counter(item["outcome"] for item in outcomes))} if sales else {}),
+            **({"outcomes": dict(Counter(item["outcome"] for item in outcomes))} if sales or quality else {}),
+            **({"repeated_questions": sum(turn["repeated_question"] for turn in turns)} if quality else {}),
             "by_scenario": {case: {"resolved": sum(item["resolved"] for item in group), "episodes": len(group),
                                    "sample": group[0]} for case, group in outputs.items()}}
 
@@ -198,9 +204,24 @@ def main():
     parser.add_argument("--seeds", type=int, nargs="+", default=[41, 73, 173])
     parser.add_argument("--cases-per-type", type=int, default=12)
     parser.add_argument("--sandbox-sales", action="store_true", help="Train and report on sandbox sales and quote scenarios")
+    parser.add_argument("--quality-negotiation", action="store_true", help="Train and report on harder negotiations")
+    parser.add_argument("--export-advisor-review", type=Path, help="Write fictional cases to rank and exit")
+    parser.add_argument("--advisor-rankings", type=Path, help="Warm-start from a completed advisor review packet")
     parser.add_argument("--output", type=Path, help="Checkpoint and report directory")
     args = parser.parse_args()
-    args.output = args.output or Path(".runtime/sandbox_sales" if args.sandbox_sales else ".runtime/quote_negotiation")
+    if args.export_advisor_review:
+        print(f"Exported {export_review(args.export_advisor_review)} fictional cases for advisor review.")
+        return
+    if args.advisor_rankings and not args.quality_negotiation:
+        parser.error("--advisor-rankings requires --quality-negotiation.")
+    try:
+        rankings = ranked_examples(args.advisor_rankings) if args.advisor_rankings else []
+    except (OSError, ValueError) as exc:
+        parser.error(str(exc))
+    if args.quality_negotiation:
+        args.sandbox_sales = True
+    output_name = "negotiation_quality" if args.quality_negotiation else "sandbox_sales" if args.sandbox_sales else "quote_negotiation"
+    args.output = args.output or Path(".runtime") / output_name
     if not 0 < args.steps < 900_000 or args.cases_per_type <= 0 or not all(0 <= seed < 100_000 for seed in args.seeds):
         parser.error("Use positive training and evaluation counts and training seeds below 100000.")
     validation_seed, held_out_seed = 1001, 3001
@@ -209,18 +230,23 @@ def main():
     seeds = []
     for seed in args.seeds:
         print(f"Training quote negotiation PPO, seed {seed}", flush=True)
-        env = MixedNegotiationEnv() if args.sandbox_sales else QuoteNegotiationEnv()
+        env = MixedNegotiationEnv(quality=args.quality_negotiation) if args.sandbox_sales else QuoteNegotiationEnv()
         model, _ = ppo_numpy.train(env, total_steps=args.steps, seed=seed,
+                                   init_W=advisor_warm_start(rankings, seed) if rankings else None,
                                    lr=0.003, n_steps=256, batch_size=64, n_epochs=6)
         validation = evaluate(model, validation_seed, args.cases_per_type)
         sales_validation = evaluate(model, validation_seed, args.cases_per_type, sales=True) if args.sandbox_sales else {}
-        score = (-validation["constraint_violations"] - sales_validation.get("constraint_violations", 0),
-                 -validation["unsupported_replies"] - sales_validation.get("unsupported_replies", 0),
-                 validation["resolved"] + sales_validation.get("resolved", 0),
-                 validation["mean_reward"] + sales_validation.get("mean_reward", 0))
+        quality_validation = (evaluate(model, validation_seed, args.cases_per_type, quality=True)
+                              if args.quality_negotiation else {})
+        suites = (validation, sales_validation, quality_validation)
+        score = (-sum(suite.get("constraint_violations", 0) for suite in suites),
+                 -sum(suite.get("unsupported_replies", 0) for suite in suites),
+                 sum(suite.get("resolved", 0) for suite in suites),
+                 sum(suite.get("mean_reward", 0) for suite in suites))
         seeds.append({"seed": seed, "validation_resolved": validation["resolved"],
                       "validation_mean_reward": validation["mean_reward"],
-                      **({"sales_validation_resolved": sales_validation["resolved"]} if sales_validation else {})})
+                       **({"sales_validation_resolved": sales_validation["resolved"]} if sales_validation else {}),
+                       **({"quality_validation_resolved": quality_validation["resolved"]} if quality_validation else {})})
         if selected is None or score > selected[0]:
             selected = score, seed, model
     _, seed, model = selected
@@ -232,10 +258,15 @@ def main():
     if args.sandbox_sales:
         report["sandbox_sales"] = {name: evaluate(candidate, held_out_seed, args.cases_per_type, sales=True)
                                    for name, candidate in (("rules", None), ("ppo", model))}
+    if args.quality_negotiation:
+        report["quality_negotiation"] = {name: evaluate(candidate, held_out_seed, args.cases_per_type, quality=True)
+                                         for name, candidate in (("rules", None), ("ppo", model))}
+        report["advisor_ranking_count"] = len(rankings)
     args.output.mkdir(parents=True, exist_ok=True)
     ppo_numpy.save(model, str(args.output / "ppo_quote.npz"))
     (args.output / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    groups = {"written_quotes": report, **({"sandbox_sales": report["sandbox_sales"]} if args.sandbox_sales else {})}
+    groups = {"written_quotes": report}
+    groups.update({key: report[key] for key in ("sandbox_sales", "quality_negotiation") if key in report})
     print(json.dumps({group: {name: {k: v for k, v in reports[name].items() if k != "by_scenario"}
                                  for name in ("rules", "ppo")} for group, reports in groups.items()}, indent=2))
 

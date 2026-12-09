@@ -2,6 +2,7 @@
 from difflib import SequenceMatcher
 import re
 
+from .buyer_preferences import deductible_limit
 from .dialogue_flow import spending_ceiling
 from .entities import AMOUNT, extract, numeric_value, payment_period
 
@@ -28,7 +29,8 @@ def word_scores(transcript):
 
 
 def clarification_prompt(check):
-    name = "coverage amount" if check["field"] == "coverage" else "premium limit"
+    name = {"coverage": "coverage amount", "deductible_limit": "annual deductible limit"}.get(
+        check["field"], "premium limit")
     heard = check["heard"]
     if check["issue"] == "payment_period":
         return f"I heard {heard} for the premium limit. Is that per month or per year?"
@@ -38,28 +40,33 @@ def clarification_prompt(check):
     return f"Did you say {heard}{period} for the {name}?"
 
 
-def amount_checks(transcript, threshold=AMOUNT_CONFIDENCE):
+def amount_checks(transcript, threshold=AMOUNT_CONFIDENCE, *, deductible_answer=False):
     text = transcript.normalized_text
     if not re.search(r"\d", text):
         return []
     amounts = extract(text)["amounts"]
     scores = word_scores(transcript)
     ceiling = spending_ceiling(text, include_span=True)
-    if ceiling is not None and all(item["start"] != ceiling["start"] for item in amounts):
-        amounts = sorted([*amounts, ceiling], key=lambda item: item["start"])
+    deductible = deductible_limit(text, answering=deductible_answer)
+    if deductible and ceiling and deductible["start"] == ceiling["start"]:
+        ceiling = None
+    for special in (ceiling, deductible):
+        if special is not None and all(item["start"] != special["start"] for item in amounts):
+            amounts = sorted([*amounts, special], key=lambda item: item["start"])
     checks = []
     for index, item in enumerate(amounts):
         field = item["kind"]
         confirmed_limit = ceiling is not None and ceiling["start"] == item["start"]
-        if field != "coverage" and not confirmed_limit:
+        confirmed_deductible = deductible is not None and deductible["start"] == item["start"]
+        if field != "coverage" and not (confirmed_limit or confirmed_deductible):
             continue
-        field = "premium_budget" if confirmed_limit else field
+        field = "deductible_limit" if confirmed_deductible else "premium_budget" if confirmed_limit else field
         start = item["start"]
         end = start + len(item["text"].rstrip())
         left = amounts[index - 1]["end"] if index else 0
         right = amounts[index + 1]["start"] if index + 1 < len(amounts) else len(text)
         cadence = next((m for m in PERIOD_WORDS.finditer(text, left, right)), None) if field == "premium_budget" else None
-        period = ceiling["period"] if confirmed_limit else item["period"]
+        period = ceiling["period"] if confirmed_limit else "unknown" if confirmed_deductible else item["period"]
         low_amount = any(score < threshold for a, b, score in scores if a < end and b > start)
         low_cadence = cadence and any(score < threshold for a, b, score in scores
                                       if a < cadence.end() and b > cadence.start())
@@ -95,12 +102,15 @@ def clarification_answer(heard, check, threshold=AMOUNT_CONFIDENCE):
     match = AMOUNT.fullmatch(remainder)
     if remainder and not match:
         return None
-    if match and not 0 < numeric_value(match) <= 10 ** 12:
+    minimum = 0 if check["field"] == "deductible_limit" else 1
+    if match and not minimum <= numeric_value(match) <= 10 ** 12:
         return None
     if check["field"] == "coverage":
         if not match or period != "unknown" or (check["issue"] == "coverage_unit" and numeric_value(match) < 1000 and not currency):
             return None
         return (match.group().strip() + (" rupees" if currency and numeric_value(match) < 1000 else ""), None)
+    if check["field"] == "deductible_limit":
+        return (match.group().strip(), None) if match and period == "unknown" else None
     if (check["require_period"] or check["issue"] == "payment_period") and period == "unknown":
         return None
     if not match and period == "unknown":

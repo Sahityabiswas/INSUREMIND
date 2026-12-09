@@ -264,6 +264,8 @@ async function newSession() {
 }
 
 function sourceName(response) {
+  if (response.negotiation_phrasing === "verified_opening") return "Quote-guided reply · LLM opening";
+  if (response.negotiation_phrasing === "verified_reply_only") return "Quote-guided reply";
   if (response.source === "ollama") return "Local LLM";
   if (response.source === "hosted") return "Hosted LLM";
   if (response.generation_reason === "published_insurer_reference") return "Insurer reference";
@@ -423,7 +425,11 @@ function renderInspector(entry) {
     if (response.llm_metrics?.total_tokens !== undefined) $("#runtime-trace").append(statePair("Hosted tokens", response.llm_metrics.total_tokens));
     if (response.decision_source === "buyer_request") $("#runtime-trace").append(statePair("Buyer question", response.decision_reason));
     if (response.decision_source === "negotiation") $("#runtime-trace").append(statePair("Negotiation step", response.decision_reason));
-    if (buyer.sales_focus) $("#runtime-trace").append(statePair("Buyer’s price concern", human(buyer.sales_focus)));
+    if (buyer.sales_focus) $("#runtime-trace").append(statePair("Current price concern", human(buyer.sales_focus)));
+    if (buyer.price_concerns?.length) $("#runtime-trace").append(
+      statePair("Recorded price concerns", buyer.price_concerns.map(human).join(" / ")));
+    if (buyer.deductible_limit) $("#runtime-trace").append(
+      statePair("Annual deductible limit", advisorBudgetLimit(buyer.deductible_limit), true));
     if (response.decision_source === "sandbox_sales") $("#runtime-trace").append(
       statePair("Sales step", human(response.decision_reason)));
     if (response.negotiation_move) $("#runtime-trace").append(
@@ -841,10 +847,13 @@ function clearAdvisor() {
 
 function advisorMoney(value) { return value == null ? "Unconfirmed" : rupees.format(value); }
 
+function advisorBudgetLimit(limit) {
+  return limit.currency === "other" ? limit.value + " (other currency)" : advisorMoney(limit.value);
+}
+
 function advisorBudget(budget) {
   if (!budget) return "Unconfirmed";
-  const amount = budget.currency === "other" ? budget.value + " (other currency)" : advisorMoney(budget.value);
-  return amount + " / " + human(budget.period);
+  return advisorBudgetLimit(budget) + " / " + human(budget.period);
 }
 
 function advisorHousehold(household) {
@@ -869,7 +878,9 @@ function renderAdvisor(data) {
     statePair("Premium limit", advisorBudget(buyer.premium_budget)));
   if (advisorHousehold(buyer.household)) limits.append(statePair("Household", advisorHousehold(buyer.household)));
   if (state.session) state.session.has_advisor_records = Boolean(quotes.length || policy || sandbox?.application);
-  if (buyer.sales_focus) limits.append(statePair("Buyer’s price concern", human(buyer.sales_focus)));
+  if (buyer.price_concerns?.length) limits.append(statePair("Buyer’s price concerns", buyer.price_concerns.map(human).join(", ")));
+  if (buyer.deductible_limit) limits.append(statePair("Annual deductible limit", advisorBudgetLimit(buyer.deductible_limit), true));
+  else if (buyer.deductible_preference === "lower") limits.append(statePair("Deductible preference", "Lower deductible"));
   if (buyer.objections.length) limits.append(statePair("Recorded concerns", buyer.objections.map(human).join(", ")));
   if (buyer.closed) limits.append(statePair("Session", "Buyer ended the conversation"));
   cards.replaceChildren();
@@ -883,6 +894,8 @@ function renderAdvisor(data) {
       statePair("Sum insured", advisorMoney(quote.cover_inr)), statePair("Total first-year premium", advisorMoney(quote.annual_inr)),
       statePair("Highest monthly payment", advisorMoney(quote.monthly_inr)),
       statePair("Underwriting", human(quote.underwriting)), statePair("Source", quote.document));
+    if (quote.deductible_limit_checked) figures.append(statePair("Deductible check", quote.deductible_fit === null ?
+      "Source confirmation needed" : quote.deductible_fit ? "Within buyer limit" : "Above buyer limit", true));
     if (quote.conditions) figures.append(statePair("Outstanding conditions", quote.conditions));
     article.append(heading, figures);
     if (quote.source === "sandbox_quote") {
@@ -1033,6 +1046,7 @@ function advisorHandoffText(packet) {
     "Coverage target  " + advisorMoney(buyer.coverage_target), "Premium limit  " + advisorBudget(buyer.premium_budget)];
   if (advisorHousehold(buyer.household)) lines.push("Household  " + advisorHousehold(buyer.household));
   if (buyer.objections.length) lines.push("Recorded concerns  " + buyer.objections.map(human).join(", "));
+  if (buyer.deductible_limit) lines.push("Annual deductible limit  " + advisorBudgetLimit(buyer.deductible_limit));
   if (buyer.questions_asked.length) lines.push("Questions already asked  " + buyer.questions_asked.map(human).join(", "));
   for (const quote of quotes) {
     lines.push("", `${quote.insurer} ${quote.plan} (${quote.quote_id})`, "Status  " + quoteStatus[quote.status],

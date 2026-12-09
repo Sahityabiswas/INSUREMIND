@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import re
 from uuid import uuid4
 
-from .advisor_case import INDIA_TIME, SANDBOX_QUOTE
+from .advisor_case import INDIA_TIME, SANDBOX_QUOTE, quote_reply
 
 SALES_TASK = "sandbox_sales"
 COVER_LEVELS = (500_000, 1_000_000, 1_500_000, 2_000_000)
@@ -51,20 +51,20 @@ def application_intent(text):
     return None
 
 
-def price_focus(text, *, answering=False):
-    """Only record a concern supported by the buyer's words."""
+def price_concerns(text, *, answering=False):
+    """Extract each concern present in the buyer's words."""
     wording = normalized(text)
-    if re.search(r"\b(?:another|other|competing) (?:insurer|offer|quote)\b|cheaper (?:offer|quote)\b", wording):
-        return "competing_quote"
-    if re.search(r"\b(?:not (?:sure|clear) (?:what|which)|worth (?:it|the premium|the price)|what (?:do|would) (?:i|we) get"
-                 r"|what(?:'s| is) (?:included|covered)|the value)\b", wording):
-        return "value"
-    if re.search(r"\b(?:can(?:not|'t) afford|(?:over|above) (?:our|my) budget|(?:monthly|annual) payment"
-                 r"|the installment|affordability|price itself)\b", wording):
-        return "payment"
-    if answering and re.fullmatch(r"(?:the )?(?:payment|price|premium|cost)[.!]*", wording):
-        return "payment"
-    return None
+    patterns = {
+        "competing_quote": r"\b(?:another|other|competing) (?:written )?(?:insurer|offer|quote)\b|cheaper (?:offer|quote)\b",
+        "value": (r"\b(?:not (?:sure|clear) (?:what|which)|worth (?:it|the premium|the price)|what (?:do|would) (?:i|we) get"
+                  r"|what(?:'s| is) (?:included|covered)|the value)\b"),
+        "payment": (r"\b(?:can(?:not|'t) afford|(?:over|above) (?:our|my) budget|(?:monthly|annual) payment"
+                    r"|the installment|affordability|price itself)\b"),
+    }
+    concerns = [focus for focus, pattern in patterns.items() if re.search(pattern, wording)]
+    if answering and not concerns and re.fullmatch(r"(?:the )?(?:payment|price|premium|cost)[.!]*", wording):
+        concerns.append("payment")
+    return concerns
 
 
 def requested_term(text, question):
@@ -80,6 +80,19 @@ def requested_term(text, question):
 
 
 def sales_reply(decision, facts):
+    if decision["step"] == "compare_external_terms":
+        text = quote_reply(facts, next_step=False)
+        notes = []
+        for quote in facts:
+            term = quote.get("deductible_evidence")
+            if term:
+                notes.append(f"{quote['coverage']} lists an annual deductible of INR {term['value']:,} "
+                             f"in {term['document']} ({term['clause']}).")
+            else:
+                notes.append(f"We still need the annual deductible for {quote['coverage']}.")
+        if notes:
+            text += " " + " ".join(notes)
+        return text
     if decision["step"] != "review_term":
         return SALES_REPLIES[decision["step"]]
     term = decision["term"]
@@ -181,7 +194,8 @@ class SandboxSales:
     def _buyer_context(self, buyer):
         budget = buyer.get("premium_budget") or {}
         return (buyer.get("need"), buyer.get("coverage_target"), budget.get("value"),
-                budget.get("period"), budget.get("currency"), dict(buyer["household"]))
+                budget.get("period"), budget.get("currency"), dict(buyer["household"]),
+                buyer.get("deductible_limit"), buyer.get("deductible_preference"))
 
     def record_ready(self, review):
         self.apply_context = self._buyer_context(review["buyer"]) if self.reviewed_matching(review) else None

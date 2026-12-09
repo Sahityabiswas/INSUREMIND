@@ -221,7 +221,7 @@ def play_audio(path, device=None):
 
 
 def recognize_audio(asr, path, min_confidence=0.55, amount_confidence=AMOUNT_CONFIDENCE, *,
-                    is_confirmation=False, tone_deadline=TONE_DEADLINE_SECONDS):
+                    is_confirmation=False, tone_deadline=TONE_DEADLINE_SECONDS, deductible_answer=False):
     from .nlp import stop_requested
     from .acoustic_emotion import analyze_audio
     asr_started = time.perf_counter()
@@ -230,7 +230,8 @@ def recognize_audio(asr, path, min_confidence=0.55, amount_confidence=AMOUNT_CON
         asr_seconds = time.perf_counter() - asr_started
         stop = stop_requested(transcript.normalized_text)
         heard = transcript.confidence >= min_confidence
-        checks = amount_checks(transcript, amount_confidence) if heard and not stop and not is_confirmation else []
+        checks = (amount_checks(transcript, amount_confidence, deductible_answer=deductible_answer)
+                  if heard and not stop and not is_confirmation else [])
         accepted = stop or (heard and not checks)
         data = asdict(transcript)
         data.pop("word_confidences")
@@ -269,7 +270,8 @@ class VoiceSession:
     def interpret(self, audio_path, *, review=False, prior_review=None):
         from .nlp import stop_requested
         recognized = recognize_audio(self.asr, audio_path, self.min_confidence, self.amount_confidence,
-                                     is_confirmation=prior_review is not None, tone_deadline=self.tone_deadline)
+                                      is_confirmation=prior_review is not None, tone_deadline=self.tone_deadline,
+                                      deductible_answer=getattr(self.conversation, "pending_agent_question", None) == "deductible_limit")
         heard = recognized["transcript"]
         if heard and stop_requested(heard["normalized_text"]):
             return recognized

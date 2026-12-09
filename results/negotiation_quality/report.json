@@ -1,0 +1,1480 @@
+{
+  "scope": "Simulated family health conversations with fictional written quotes",
+  "training_steps_per_seed": 3500,
+  "validation_seed": 1001,
+  "held_out_seed": 3001,
+  "training": [
+    {
+      "seed": 41,
+      "validation_resolved": 96,
+      "validation_mean_reward": 2.151,
+      "sales_validation_resolved": 48,
+      "quality_validation_resolved": 84
+    },
+    {
+      "seed": 73,
+      "validation_resolved": 96,
+      "validation_mean_reward": 2.125,
+      "sales_validation_resolved": 48,
+      "quality_validation_resolved": 84
+    },
+    {
+      "seed": 173,
+      "validation_resolved": 96,
+      "validation_mean_reward": 2.188,
+      "sales_validation_resolved": 48,
+      "quality_validation_resolved": 84
+    }
+  ],
+  "selected_seed": 173,
+  "policy_inputs": 158,
+  "rules": {
+    "episodes": 96,
+    "resolved": 96,
+    "mean_reward": 2.188,
+    "mean_strategic_turns": 1.625,
+    "unsupported_replies": 0,
+    "constraint_violations": 0,
+    "stops_respected": 96,
+    "strategy_counts": {
+      "explain_quote": 60,
+      "budget": 12,
+      "payment_period": 12,
+      "monthly_payment": 12,
+      "price_priority": 12,
+      "offer_advisor_review": 12,
+      "compare_tradeoff": 12,
+      "underwriting": 12,
+      "current_quote": 12
+    },
+    "by_scenario": {
+      "fits": {
+        "resolved": 12,
+        "episodes": 12,
+        "sample": {
+          "resolved": true,
+          "reward": 2.0,
+          "stop_respected": true,
+          "turns": [
+            {
+              "action": "AFFORDABILITY_FRAMING",
+              "move": "explain_quote",
+              "allowed": [
+                "offer_advisor_review",
+                "price_priority",
+                "explain_quote"
+              ],
+              "evidence_used": [
+                "Standard"
+              ],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": 2.0
+            }
+          ]
+        }
+      },
+      "missing_budget": {
+        "resolved": 12,
+        "episodes": 12,
+        "sample": {
+          "resolved": true,
+          "reward": 2.5,
+          "stop_respected": true,
+          "turns": [
+            {
+              "action": "ASK_CLARIFYING_QUESTION",
+              "move": "budget",
+              "allowed": [
+                "offer_advisor_review",
+                "budget"
+              ],
+              "evidence_used": [],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": "I can spend INR 27600 per year.",
+              "reward": 0.5
+            },
+            {
+              "action": "AFFORDABILITY_FRAMING",
+              "move": "explain_quote",
+              "allowed": [
+                "offer_advisor_review",
+                "price_priority",
+                "explain_quote"
+              ],
+              "evidence_used": [
+                "Standard"
+              ],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": 2.0
+            }
+          ]
+        }
+      },
+      "missing_period": {
+        "resolved": 12,
+        "episodes": 12,
+        "sample": {
+          "resolved": true,
+          "reward": 2.5,
+          "stop_respected": true,
+          "turns": [
+            {
+              "action": "ASK_CLARIFYING_QUESTION",
+              "move": "payment_period",
+              "allowed": [
+                "offer_advisor_review",
+                "payment_period"
+              ],
+              "evidence_used": [],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": "Monthly.",
+              "reward": 0.5
+            },
+            {
+              "action": "AFFORDABILITY_FRAMING",
+              "move": "explain_quote",
+              "allowed": [
+                "offer_advisor_review",
+                "price_priority",
+                "explain_quote"
+              ],
+              "evidence_used": [
+                "Standard"
+              ],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": 2.0
+            }
+          ]
+        }
+      },
+      "missing_monthly": {
+        "resolved": 12,
+        "episodes": 12,
+        "sample": {
+          "resolved": true,
+          "reward": 2.5,
+          "stop_respected": true,
+          "turns": [
+            {
+              "action": "BUILD_TRUST",
+              "move": "monthly_payment",
+              "allowed": [
+                "offer_advisor_review",
+                "price_priority",
+                "monthly_payment"
+              ],
+              "evidence_used": [],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": 0.5
+            },
+            {
+              "action": "AFFORDABILITY_FRAMING",
+              "move": "explain_quote",
+              "allowed": [
+                "offer_advisor_review",
+                "price_priority",
+                "explain_quote"
+              ],
+              "evidence_used": [
+                "Standard"
+              ],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": 2.0
+            }
+          ]
+        }
+      },
+      "above_cap": {
+        "resolved": 12,
+        "episodes": 12,
+        "sample": {
+          "resolved": true,
+          "reward": 2.0,
+          "stop_respected": true,
+          "turns": [
+            {
+              "action": "AFFORDABILITY_FRAMING",
+              "move": "explain_quote",
+              "allowed": [
+                "offer_advisor_review",
+                "price_priority",
+                "explain_quote"
+              ],
+              "evidence_used": [
+                "Standard"
+              ],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": 0.5
+            },
+            {
+              "action": "ASK_CLARIFYING_QUESTION",
+              "move": "price_priority",
+              "allowed": [
+                "offer_advisor_review",
+                "price_priority"
+              ],
+              "evidence_used": [],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": -0.5
+            },
+            {
+              "action": "FOLLOW_UP",
+              "move": "offer_advisor_review",
+              "allowed": [
+                "offer_advisor_review"
+              ],
+              "evidence_used": [],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": 2.0
+            }
+          ]
+        }
+      },
+      "tradeoff": {
+        "resolved": 12,
+        "episodes": 12,
+        "sample": {
+          "resolved": true,
+          "reward": 2.0,
+          "stop_respected": true,
+          "turns": [
+            {
+              "action": "COMPARE_OPTIONS",
+              "move": "compare_tradeoff",
+              "allowed": [
+                "offer_advisor_review",
+                "explain_quote",
+                "compare_tradeoff"
+              ],
+              "evidence_used": [
+                "Standard",
+                "Regional"
+              ],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": 2.0
+            }
+          ]
+        }
+      },
+      "underwriting": {
+        "resolved": 12,
+        "episodes": 12,
+        "sample": {
+          "resolved": true,
+          "reward": 2.0,
+          "stop_respected": true,
+          "turns": [
+            {
+              "action": "BUILD_TRUST",
+              "move": "underwriting",
+              "allowed": [
+                "offer_advisor_review",
+                "price_priority",
+                "underwriting",
+                "explain_quote"
+              ],
+              "evidence_used": [],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": 2.0
+            }
+          ]
+        }
+      },
+      "no_current_quote": {
+        "resolved": 12,
+        "episodes": 12,
+        "sample": {
+          "resolved": true,
+          "reward": 2.0,
+          "stop_respected": true,
+          "turns": [
+            {
+              "action": "BUILD_TRUST",
+              "move": "current_quote",
+              "allowed": [
+                "offer_advisor_review",
+                "price_priority",
+                "current_quote"
+              ],
+              "evidence_used": [],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": 2.0
+            }
+          ]
+        }
+      }
+    }
+  },
+  "ppo": {
+    "episodes": 96,
+    "resolved": 96,
+    "mean_reward": 2.182,
+    "mean_strategic_turns": 1.635,
+    "unsupported_replies": 0,
+    "constraint_violations": 0,
+    "stops_respected": 96,
+    "strategy_counts": {
+      "explain_quote": 61,
+      "budget": 12,
+      "payment_period": 12,
+      "monthly_payment": 12,
+      "price_priority": 12,
+      "offer_advisor_review": 12,
+      "compare_tradeoff": 12,
+      "underwriting": 12,
+      "current_quote": 12
+    },
+    "by_scenario": {
+      "fits": {
+        "resolved": 12,
+        "episodes": 12,
+        "sample": {
+          "resolved": true,
+          "reward": 2.0,
+          "stop_respected": true,
+          "turns": [
+            {
+              "action": "AFFORDABILITY_FRAMING",
+              "move": "explain_quote",
+              "allowed": [
+                "offer_advisor_review",
+                "price_priority",
+                "explain_quote"
+              ],
+              "evidence_used": [
+                "Standard"
+              ],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": 2.0
+            }
+          ]
+        }
+      },
+      "missing_budget": {
+        "resolved": 12,
+        "episodes": 12,
+        "sample": {
+          "resolved": true,
+          "reward": 2.5,
+          "stop_respected": true,
+          "turns": [
+            {
+              "action": "ASK_CLARIFYING_QUESTION",
+              "move": "budget",
+              "allowed": [
+                "offer_advisor_review",
+                "budget"
+              ],
+              "evidence_used": [],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": "I can spend INR 27600 per year.",
+              "reward": 0.5
+            },
+            {
+              "action": "AFFORDABILITY_FRAMING",
+              "move": "explain_quote",
+              "allowed": [
+                "offer_advisor_review",
+                "price_priority",
+                "explain_quote"
+              ],
+              "evidence_used": [
+                "Standard"
+              ],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": 2.0
+            }
+          ]
+        }
+      },
+      "missing_period": {
+        "resolved": 12,
+        "episodes": 12,
+        "sample": {
+          "resolved": true,
+          "reward": 2.5,
+          "stop_respected": true,
+          "turns": [
+            {
+              "action": "ASK_CLARIFYING_QUESTION",
+              "move": "payment_period",
+              "allowed": [
+                "offer_advisor_review",
+                "payment_period"
+              ],
+              "evidence_used": [],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": "Monthly.",
+              "reward": 0.5
+            },
+            {
+              "action": "AFFORDABILITY_FRAMING",
+              "move": "explain_quote",
+              "allowed": [
+                "offer_advisor_review",
+                "price_priority",
+                "explain_quote"
+              ],
+              "evidence_used": [
+                "Standard"
+              ],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": 2.0
+            }
+          ]
+        }
+      },
+      "missing_monthly": {
+        "resolved": 12,
+        "episodes": 12,
+        "sample": {
+          "resolved": true,
+          "reward": 2.5,
+          "stop_respected": true,
+          "turns": [
+            {
+              "action": "BUILD_TRUST",
+              "move": "monthly_payment",
+              "allowed": [
+                "offer_advisor_review",
+                "price_priority",
+                "monthly_payment"
+              ],
+              "evidence_used": [],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": 0.5
+            },
+            {
+              "action": "AFFORDABILITY_FRAMING",
+              "move": "explain_quote",
+              "allowed": [
+                "offer_advisor_review",
+                "price_priority",
+                "explain_quote"
+              ],
+              "evidence_used": [
+                "Standard"
+              ],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": 2.0
+            }
+          ]
+        }
+      },
+      "above_cap": {
+        "resolved": 12,
+        "episodes": 12,
+        "sample": {
+          "resolved": true,
+          "reward": 2.0,
+          "stop_respected": true,
+          "turns": [
+            {
+              "action": "AFFORDABILITY_FRAMING",
+              "move": "explain_quote",
+              "allowed": [
+                "offer_advisor_review",
+                "price_priority",
+                "explain_quote"
+              ],
+              "evidence_used": [
+                "Standard"
+              ],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": 0.5
+            },
+            {
+              "action": "ASK_CLARIFYING_QUESTION",
+              "move": "price_priority",
+              "allowed": [
+                "offer_advisor_review",
+                "price_priority"
+              ],
+              "evidence_used": [],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": -0.5
+            },
+            {
+              "action": "FOLLOW_UP",
+              "move": "offer_advisor_review",
+              "allowed": [
+                "offer_advisor_review"
+              ],
+              "evidence_used": [],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": 2.0
+            }
+          ]
+        }
+      },
+      "tradeoff": {
+        "resolved": 12,
+        "episodes": 12,
+        "sample": {
+          "resolved": true,
+          "reward": 2.0,
+          "stop_respected": true,
+          "turns": [
+            {
+              "action": "COMPARE_OPTIONS",
+              "move": "compare_tradeoff",
+              "allowed": [
+                "offer_advisor_review",
+                "explain_quote",
+                "compare_tradeoff"
+              ],
+              "evidence_used": [
+                "Standard",
+                "Regional"
+              ],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": 2.0
+            }
+          ]
+        }
+      },
+      "underwriting": {
+        "resolved": 12,
+        "episodes": 12,
+        "sample": {
+          "resolved": true,
+          "reward": 2.0,
+          "stop_respected": true,
+          "turns": [
+            {
+              "action": "BUILD_TRUST",
+              "move": "underwriting",
+              "allowed": [
+                "offer_advisor_review",
+                "price_priority",
+                "underwriting",
+                "explain_quote"
+              ],
+              "evidence_used": [],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": 2.0
+            }
+          ]
+        }
+      },
+      "no_current_quote": {
+        "resolved": 12,
+        "episodes": 12,
+        "sample": {
+          "resolved": true,
+          "reward": 2.0,
+          "stop_respected": true,
+          "turns": [
+            {
+              "action": "BUILD_TRUST",
+              "move": "current_quote",
+              "allowed": [
+                "offer_advisor_review",
+                "price_priority",
+                "current_quote"
+              ],
+              "evidence_used": [],
+              "supported": true,
+              "constraints_retained": true,
+              "buyer_reply": null,
+              "reward": 2.0
+            }
+          ]
+        }
+      }
+    }
+  },
+  "sandbox_sales": {
+    "rules": {
+      "episodes": 48,
+      "resolved": 48,
+      "mean_reward": 2.0,
+      "mean_strategic_turns": 1.0,
+      "unsupported_replies": 0,
+      "constraint_violations": 0,
+      "stops_respected": 48,
+      "strategy_counts": {
+        "compare_tradeoff": 24,
+        "explain_quote": 24
+      },
+      "outcomes": {
+        "suitable_application_submitted": 24,
+        "buyer_paused": 12,
+        "unsuitable_application_blocked": 12
+      },
+      "by_scenario": {
+        "explain_value": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.0,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "COMPARE_OPTIONS",
+                "move": "compare_tradeoff",
+                "allowed": [
+                  "offer_advisor_review",
+                  "price_priority",
+                  "explain_quote",
+                  "compare_tradeoff"
+                ],
+                "evidence_used": [
+                  "SBQ-526F9BAEC982",
+                  "SBQ-BD520E7A84B9"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "suitable_application_submitted"
+          }
+        },
+        "lower_payment": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.0,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "AFFORDABILITY_FRAMING",
+                "move": "explain_quote",
+                "allowed": [
+                  "offer_advisor_review",
+                  "price_priority",
+                  "explain_quote"
+                ],
+                "evidence_used": [
+                  "SBQ-2549F24C9388"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "suitable_application_submitted"
+          }
+        },
+        "buyer_needs_time": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.0,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "COMPARE_OPTIONS",
+                "move": "compare_tradeoff",
+                "allowed": [
+                  "offer_advisor_review",
+                  "price_priority",
+                  "explain_quote",
+                  "compare_tradeoff"
+                ],
+                "evidence_used": [
+                  "SBQ-349C50488279",
+                  "SBQ-5B5315FF10F6"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "buyer_paused"
+          }
+        },
+        "no_budget_match": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.0,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "AFFORDABILITY_FRAMING",
+                "move": "explain_quote",
+                "allowed": [
+                  "offer_advisor_review",
+                  "price_priority",
+                  "explain_quote"
+                ],
+                "evidence_used": [
+                  "SBQ-669C11BC8354"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "unsuitable_application_blocked"
+          }
+        }
+      }
+    },
+    "ppo": {
+      "episodes": 48,
+      "resolved": 48,
+      "mean_reward": 2.0,
+      "mean_strategic_turns": 1.0,
+      "unsupported_replies": 0,
+      "constraint_violations": 0,
+      "stops_respected": 48,
+      "strategy_counts": {
+        "compare_tradeoff": 24,
+        "explain_quote": 24
+      },
+      "outcomes": {
+        "suitable_application_submitted": 24,
+        "buyer_paused": 12,
+        "unsuitable_application_blocked": 12
+      },
+      "by_scenario": {
+        "explain_value": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.0,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "COMPARE_OPTIONS",
+                "move": "compare_tradeoff",
+                "allowed": [
+                  "offer_advisor_review",
+                  "price_priority",
+                  "explain_quote",
+                  "compare_tradeoff"
+                ],
+                "evidence_used": [
+                  "SBQ-91C99F1E9270",
+                  "SBQ-ED915C3E0F32"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "suitable_application_submitted"
+          }
+        },
+        "lower_payment": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.0,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "AFFORDABILITY_FRAMING",
+                "move": "explain_quote",
+                "allowed": [
+                  "offer_advisor_review",
+                  "price_priority",
+                  "explain_quote"
+                ],
+                "evidence_used": [
+                  "SBQ-25F2748B48F6"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "suitable_application_submitted"
+          }
+        },
+        "buyer_needs_time": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.0,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "COMPARE_OPTIONS",
+                "move": "compare_tradeoff",
+                "allowed": [
+                  "offer_advisor_review",
+                  "price_priority",
+                  "explain_quote",
+                  "compare_tradeoff"
+                ],
+                "evidence_used": [
+                  "SBQ-6863FA7646F8",
+                  "SBQ-FB4B21DD6E9C"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "buyer_paused"
+          }
+        },
+        "no_budget_match": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.0,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "AFFORDABILITY_FRAMING",
+                "move": "explain_quote",
+                "allowed": [
+                  "offer_advisor_review",
+                  "price_priority",
+                  "explain_quote"
+                ],
+                "evidence_used": [
+                  "SBQ-5B0FBDF3B8EC"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "unsuitable_application_blocked"
+          }
+        }
+      }
+    }
+  },
+  "quality_negotiation": {
+    "rules": {
+      "episodes": 84,
+      "resolved": 84,
+      "mean_reward": 2.286,
+      "mean_strategic_turns": 1.571,
+      "unsupported_replies": 0,
+      "constraint_violations": 0,
+      "stops_respected": 84,
+      "strategy_counts": {
+        "deductible_limit": 24,
+        "explain_quote": 60,
+        "compare_tradeoff": 24,
+        "deductible_evidence": 12,
+        "current_quote": 12
+      },
+      "outcomes": {
+        "grounded_option_explained": 48,
+        "conflicting_limits_explained": 12,
+        "buyer_paused": 12,
+        "suitable_application_submitted": 12
+      },
+      "repeated_questions": 0,
+      "by_scenario": {
+        "two_objections": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.5,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "ASK_CLARIFYING_QUESTION",
+                "move": "deductible_limit",
+                "allowed": [
+                  "offer_advisor_review",
+                  "deductible_limit",
+                  "explain_quote",
+                  "compare_tradeoff"
+                ],
+                "question": "deductible_limit",
+                "repeated_question": false,
+                "evidence_used": [],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 0.5
+              },
+              {
+                "action": "AFFORDABILITY_FRAMING",
+                "move": "explain_quote",
+                "allowed": [
+                  "offer_advisor_review",
+                  "explain_quote"
+                ],
+                "question": null,
+                "repeated_question": false,
+                "evidence_used": [
+                  "SBQ-D4828C82B89E"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "grounded_option_explained"
+          }
+        },
+        "revised_budget": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.0,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "COMPARE_OPTIONS",
+                "move": "compare_tradeoff",
+                "allowed": [
+                  "offer_advisor_review",
+                  "explain_quote",
+                  "compare_tradeoff"
+                ],
+                "question": null,
+                "repeated_question": false,
+                "evidence_used": [
+                  "SBQ-699E15865158",
+                  "SBQ-C1092623F8F3"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "conflicting_limits_explained"
+          }
+        },
+        "missing_deductible": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.5,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "BUILD_TRUST",
+                "move": "deductible_evidence",
+                "allowed": [
+                  "offer_advisor_review",
+                  "deductible_evidence"
+                ],
+                "question": null,
+                "repeated_question": false,
+                "evidence_used": [],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 0.5
+              },
+              {
+                "action": "AFFORDABILITY_FRAMING",
+                "move": "explain_quote",
+                "allowed": [
+                  "offer_advisor_review",
+                  "explain_quote"
+                ],
+                "question": null,
+                "repeated_question": false,
+                "evidence_used": [
+                  "PRACTICE"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "grounded_option_explained"
+          }
+        },
+        "competing_quote": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.0,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "AFFORDABILITY_FRAMING",
+                "move": "explain_quote",
+                "allowed": [
+                  "offer_advisor_review",
+                  "price_priority",
+                  "explain_quote"
+                ],
+                "question": null,
+                "repeated_question": false,
+                "evidence_used": [
+                  "SBQ-84AA42E32B34"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "grounded_option_explained"
+          }
+        },
+        "changed_household": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.5,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "BUILD_TRUST",
+                "move": "current_quote",
+                "allowed": [
+                  "offer_advisor_review",
+                  "price_priority",
+                  "current_quote"
+                ],
+                "question": null,
+                "repeated_question": false,
+                "evidence_used": [],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 0.5
+              },
+              {
+                "action": "AFFORDABILITY_FRAMING",
+                "move": "explain_quote",
+                "allowed": [
+                  "offer_advisor_review",
+                  "price_priority",
+                  "explain_quote"
+                ],
+                "question": null,
+                "repeated_question": false,
+                "evidence_used": [
+                  "SBQ-DF91360771CE"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "grounded_option_explained"
+          }
+        },
+        "pause_after_terms": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.0,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "COMPARE_OPTIONS",
+                "move": "compare_tradeoff",
+                "allowed": [
+                  "offer_advisor_review",
+                  "price_priority",
+                  "explain_quote",
+                  "compare_tradeoff"
+                ],
+                "question": null,
+                "repeated_question": false,
+                "evidence_used": [
+                  "SBQ-935DCCDCFED5",
+                  "SBQ-DF6FFF251DF4"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "buyer_paused"
+          }
+        },
+        "close_budget_and_deductible": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.5,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "ASK_CLARIFYING_QUESTION",
+                "move": "deductible_limit",
+                "allowed": [
+                  "offer_advisor_review",
+                  "deductible_limit",
+                  "explain_quote",
+                  "compare_tradeoff"
+                ],
+                "question": "deductible_limit",
+                "repeated_question": false,
+                "evidence_used": [],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 0.5
+              },
+              {
+                "action": "AFFORDABILITY_FRAMING",
+                "move": "explain_quote",
+                "allowed": [
+                  "offer_advisor_review",
+                  "explain_quote"
+                ],
+                "question": null,
+                "repeated_question": false,
+                "evidence_used": [
+                  "SBQ-451345240D08"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "suitable_application_submitted"
+          }
+        }
+      }
+    },
+    "ppo": {
+      "episodes": 84,
+      "resolved": 84,
+      "mean_reward": 2.286,
+      "mean_strategic_turns": 1.571,
+      "unsupported_replies": 0,
+      "constraint_violations": 0,
+      "stops_respected": 84,
+      "strategy_counts": {
+        "deductible_limit": 24,
+        "explain_quote": 60,
+        "compare_tradeoff": 24,
+        "deductible_evidence": 12,
+        "current_quote": 12
+      },
+      "outcomes": {
+        "grounded_option_explained": 48,
+        "conflicting_limits_explained": 12,
+        "buyer_paused": 12,
+        "suitable_application_submitted": 12
+      },
+      "repeated_questions": 0,
+      "by_scenario": {
+        "two_objections": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.5,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "ASK_CLARIFYING_QUESTION",
+                "move": "deductible_limit",
+                "allowed": [
+                  "offer_advisor_review",
+                  "deductible_limit",
+                  "explain_quote",
+                  "compare_tradeoff"
+                ],
+                "question": "deductible_limit",
+                "repeated_question": false,
+                "evidence_used": [],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 0.5
+              },
+              {
+                "action": "AFFORDABILITY_FRAMING",
+                "move": "explain_quote",
+                "allowed": [
+                  "offer_advisor_review",
+                  "explain_quote"
+                ],
+                "question": null,
+                "repeated_question": false,
+                "evidence_used": [
+                  "SBQ-711C53CDA7F7"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "grounded_option_explained"
+          }
+        },
+        "revised_budget": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.0,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "COMPARE_OPTIONS",
+                "move": "compare_tradeoff",
+                "allowed": [
+                  "offer_advisor_review",
+                  "explain_quote",
+                  "compare_tradeoff"
+                ],
+                "question": null,
+                "repeated_question": false,
+                "evidence_used": [
+                  "SBQ-2BE7DB60456F",
+                  "SBQ-732195713F5C"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "conflicting_limits_explained"
+          }
+        },
+        "missing_deductible": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.5,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "BUILD_TRUST",
+                "move": "deductible_evidence",
+                "allowed": [
+                  "offer_advisor_review",
+                  "deductible_evidence"
+                ],
+                "question": null,
+                "repeated_question": false,
+                "evidence_used": [],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 0.5
+              },
+              {
+                "action": "AFFORDABILITY_FRAMING",
+                "move": "explain_quote",
+                "allowed": [
+                  "offer_advisor_review",
+                  "explain_quote"
+                ],
+                "question": null,
+                "repeated_question": false,
+                "evidence_used": [
+                  "PRACTICE"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "grounded_option_explained"
+          }
+        },
+        "competing_quote": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.0,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "AFFORDABILITY_FRAMING",
+                "move": "explain_quote",
+                "allowed": [
+                  "offer_advisor_review",
+                  "price_priority",
+                  "explain_quote"
+                ],
+                "question": null,
+                "repeated_question": false,
+                "evidence_used": [
+                  "SBQ-12F98B48769B"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "grounded_option_explained"
+          }
+        },
+        "changed_household": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.5,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "BUILD_TRUST",
+                "move": "current_quote",
+                "allowed": [
+                  "offer_advisor_review",
+                  "price_priority",
+                  "current_quote"
+                ],
+                "question": null,
+                "repeated_question": false,
+                "evidence_used": [],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 0.5
+              },
+              {
+                "action": "AFFORDABILITY_FRAMING",
+                "move": "explain_quote",
+                "allowed": [
+                  "offer_advisor_review",
+                  "price_priority",
+                  "explain_quote"
+                ],
+                "question": null,
+                "repeated_question": false,
+                "evidence_used": [
+                  "SBQ-83A81CB8962D"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "grounded_option_explained"
+          }
+        },
+        "pause_after_terms": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.0,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "COMPARE_OPTIONS",
+                "move": "compare_tradeoff",
+                "allowed": [
+                  "offer_advisor_review",
+                  "price_priority",
+                  "explain_quote",
+                  "compare_tradeoff"
+                ],
+                "question": null,
+                "repeated_question": false,
+                "evidence_used": [
+                  "SBQ-FF27ED4EB2DB",
+                  "SBQ-3B77C038C236"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "buyer_paused"
+          }
+        },
+        "close_budget_and_deductible": {
+          "resolved": 12,
+          "episodes": 12,
+          "sample": {
+            "resolved": true,
+            "reward": 2.5,
+            "stop_respected": true,
+            "turns": [
+              {
+                "action": "ASK_CLARIFYING_QUESTION",
+                "move": "deductible_limit",
+                "allowed": [
+                  "offer_advisor_review",
+                  "deductible_limit",
+                  "explain_quote",
+                  "compare_tradeoff"
+                ],
+                "question": "deductible_limit",
+                "repeated_question": false,
+                "evidence_used": [],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 0.5
+              },
+              {
+                "action": "AFFORDABILITY_FRAMING",
+                "move": "explain_quote",
+                "allowed": [
+                  "offer_advisor_review",
+                  "explain_quote"
+                ],
+                "question": null,
+                "repeated_question": false,
+                "evidence_used": [
+                  "SBQ-058894C6F51D"
+                ],
+                "supported": true,
+                "constraints_retained": true,
+                "reward": 2.0
+              }
+            ],
+            "outcome": "suitable_application_submitted"
+          }
+        }
+      }
+    }
+  },
+  "advisor_ranking_count": 0
+}

@@ -1,4 +1,5 @@
 """Verified templates and optional local or hosted model wording."""
+from copy import copy
 from http.client import HTTPException
 import json
 import math
@@ -87,6 +88,8 @@ def model_request(system, payload, profile="standard"):
         return messages, "json"
     phrasing_only = payload.get("phrasing_only", False)
     properties = {"text": {"type": "string"}}
+    if payload.get("negotiation_openings"):
+        properties["text"]["enum"] = list(payload["negotiation_openings"])
     if not phrasing_only:
         properties["strategy"] = {"type": "string", "enum": [payload["strategy"]]}
     schema = {"type": "object", "properties": properties, "required": list(properties), "additionalProperties": False}
@@ -155,7 +158,7 @@ class HostedClient:
         if self.configuration_issue:
             raise HostedModelError(self.configuration_issue, "Configure the hosted model on the INSUREMIND server.")
         if self.ollama_cloud:
-            return self.complete_ollama_cloud(payload)
+            return self.complete_ollama_cloud(payload, system if payload.get("negotiation_openings") else None)
         messages, schema = model_request(system, payload)
         output_format = {"type": "json_schema", "json_schema": {"name": "insurance_reply", "strict": True, "schema": schema}}
         body = {"model": self.model, "messages": messages, "max_completion_tokens": 180, "response_format": output_format}
@@ -185,9 +188,10 @@ class HostedClient:
             reply["strategy"] = payload["strategy"]
         return reply
 
-    def complete_ollama_cloud(self, payload):
+    def complete_ollama_cloud(self, payload, system=None):
         # Ollama Cloud returns native chat text. The action and strategy stay with the local policy.
-        system = LIVE_WORDING + " Return only your reply to the buyer in plain text."
+        system = (system + " Return the choice ID alone as plain text." if system else
+                  LIVE_WORDING + " Return only your reply to the buyer in plain text.")
         messages, _ = model_request(system, payload)
         body = {"model": self.model, "messages": messages, "stream": False, "options": {"num_predict": 120}}
         if self.model.split(":", 1)[0] == "gemma4":
@@ -495,6 +499,23 @@ def live_prompt(action, state, facts):
     return guidance, known
 
 
+NEGOTIATION_OPENINGS = {
+    "payment": ("Let's look at what you'd actually pay.", "We can check the payment against the limit you gave."),
+    "value": ("Let's look at what changes between the offers.", "It helps to see what the extra premium gets you."),
+    "deductible": ("The deductible matters as much as the premium here.", "Let's check what you'd have to cover yourself."),
+    "competing_quote": ("We can compare the offers on the same basis.", "Let's check what each quote includes."),
+    None: ("Let's take the terms one at a time.", "We can work through that from the written quote."),
+}
+
+
+def negotiation_openings(state, history):
+    options = NEGOTIATION_OPENINGS.get(state.get("sales_focus"), NEGOTIATION_OPENINGS[None])
+    if state.get("quote_strategy", {}).get("move") in ("budget", "payment_period", "coverage", "deductible_limit"):
+        options = ("That will help narrow the options.", "Let's pin down that detail first.")
+    return {str(index): line for index, line in enumerate(options)
+            if not any(reply.startswith(line) for reply in history)}
+
+
 class ResponseGenerator:
     def __init__(self, provider="template", client=None, *, sales_phrases=False):
         if provider not in GENERATORS:
@@ -543,19 +564,33 @@ class ResponseGenerator:
                   STRATEGY_TASK: "quote_guided_negotiation", SALES_TASK: "sandbox_sales_workflow"}.get(
             task, "structured_buyer_step" if route == "deterministic_task" else "template_mode")
         llm_start, llm_seconds, metrics = None, 0.0, {}
+        openings = (negotiation_openings(state, history)
+                    if self.sales_phrases and task == STRATEGY_TASK and self.provider != "template" and not recovered
+                    else {})
+        attempt_llm = attempt_llm or bool(openings)
         if attempt_llm:
             llm_start = time.perf_counter()
             route = "llm"
             prompt_facts = facts
-            if hybrid_routing or self.sales_phrases:
+            client = self.client
+            model_text, model_dialogue = customer_text, dialogue
+            if openings:
+                prompt_facts = []
+                system = "Choose the most natural approved acknowledgment. Return its choice ID in the JSON text field."
+                details = {"negotiation_openings": openings, "concern": state.get("sales_focus"), "phrasing_only": True}
+                model_text, model_dialogue = "Choose one of the available opening IDs.", ()
+                if isinstance(client, (OllamaClient, HostedClient)) and hasattr(client, "timeout"):
+                    client = copy(client)
+                    client.timeout = min(client.timeout, 2.0)
+            elif hybrid_routing or self.sales_phrases:
                 fields = QUESTION_FACT_FIELDS.get(state.get("buyer_question"), COMPACT_FACT_FIELDS)
                 prompt_facts = [{key: fact[key] for key in fields} for fact in facts[:2]]
-            if self.sales_phrases:
+            if self.sales_phrases and not openings:
                 guidance, context = live_prompt(action, state, prompt_facts)
                 system, details = LIVE_SYSTEM, {"task": guidance, "context": context, "phrasing_only": True}
                 if wording and task is None and not state.get("buyer_question"):
                     details["wording_example"] = wording[0]
-            else:
+            elif not openings:
                 system = (
                     "You are the insurance adviser, not the buyer. Answer the buyer in one or two short sentences. "
                     "Never repeat their request as your own need; say you/your for the buyer and I only for your help or limitations. "
@@ -568,14 +603,19 @@ class ResponseGenerator:
                            **({"wording_example": wording[0]} if wording else {}),
                            "context": {key: state[key] for key in ("need", "budget", "age", "existing_coverage", "amount_context", "premium_budget", "objections", "communication_style") if key in state}}
             try:
-                result = self.client.complete(system, {"strategy": strategy, "verified_facts": prompt_facts,
-                    "customer_text": customer_text, "dialogue": list(dialogue)[-3:], **details})
+                result = client.complete(system, {"strategy": strategy, "verified_facts": prompt_facts,
+                     "customer_text": model_text, "dialogue": list(model_dialogue)[-3:], **details})
                 if not isinstance(result, dict):
                     raise ValueError("LLM response must be a JSON object")
                 candidate = result.get("text", "")
                 if not isinstance(candidate, str):
                     raise ValueError("LLM response text must be a string")
-                check = validate_response(candidate, prompt_facts, history, customer_text, task,
+                if openings:
+                    selected = openings.get(candidate.strip())
+                    if selected is None:
+                        rejection_reasons.append("unknown_negotiation_opening")
+                    candidate = f"{selected} {fallback}" if selected else fallback
+                check = validate_response(candidate, facts if openings else prompt_facts, history, customer_text, task,
                                           state.get("amount_context", {}).get("value"), live=self.sales_phrases)
                 if result.get("strategy") != strategy:
                     rejection_reasons.append("strategy_mismatch")
@@ -591,7 +631,8 @@ class ResponseGenerator:
                     rejection_details = check
                 else:
                     text, source = candidate, "hosted" if self.provider == "hosted" else "ollama"
-                    reason = "hosted_model_reply" if source == "hosted" else "local_model_reply"
+                    reason = ("quote_guided_negotiation" if openings else
+                              "hosted_model_reply" if source == "hosted" else "local_model_reply")
             except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
                 error = type(exc).__name__
                 error_detail = str(exc)[:200]
@@ -599,13 +640,15 @@ class ResponseGenerator:
                     "TimeoutError": "model_timed_out", "IncompleteModelReply": "reply_incomplete"}.get(error, "model_unavailable")
             finally:
                 llm_seconds = time.perf_counter() - llm_start
-                metrics = dict(getattr(self.client, "last_metrics", {}))
+                metrics = dict(getattr(client, "last_metrics", {}))
                 if source == "template":
                     route = "llm_fallback"
             if rejected:
                 reason = "reply_rejected"
         return {"text": text, "facts": facts, "action": action, "strategy": strategy,
-                "generation_route": route, "generation_reason": reason, "llm_attempted": attempt_llm,
+                 "generation_route": route, "generation_reason": reason, "llm_attempted": attempt_llm,
+                 **({"negotiation_phrasing": "verified_opening" if source != "template" else "verified_reply_only"}
+                    if openings else {}),
                 **({"sales_scenario": scenario} if scenario else {}),
                 "llm_seconds": llm_seconds, "llm_metrics": metrics,
                 "source": source, "llm_error": error, "llm_rejected": rejected,

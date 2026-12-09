@@ -1,0 +1,1074 @@
+{
+  "scope": "Authored synthetic held-out project sets. Intent and objections share 39 utterances; text emotion uses 32 separate utterances.",
+  "methods": {
+    "transformer": "Re-scored saved MiniLM / mapped RoBERTa predictions with the same explicit stop overlay as the runtime.",
+    "naive_bayes": "Fresh predictions on the same labeled examples using the local Naive Bayes bundle.",
+    "averaging": "Macro means average all labels with equal weight; zero-denominator precision or recall is scored as zero. Objection accuracy is exact label-set agreement."
+  },
+  "raw_predictions_source": "results\\understanding_v1\\evaluation.json",
+  "live_stop_overlays": 2,
+  "crosscheck_with_fresh_inference_aggregates": {
+    "transformer": {
+      "intent": true,
+      "objections": true,
+      "text_emotion": true
+    },
+    "naive_bayes": {
+      "intent": true,
+      "objections": true,
+      "text_emotion": true
+    }
+  },
+  "models": {
+    "transformer": {
+      "intent": {
+        "examples": 39,
+        "correct_or_exact_matches": 35,
+        "accuracy_kind": "exact class match",
+        "accuracy": 0.8974358974358975,
+        "macro": {
+          "precision": 0.8981481481481483,
+          "recall": 0.8285024154589372,
+          "f1": 0.8410559495665879
+        },
+        "weighted": {
+          "precision": 0.9081196581196581,
+          "recall": 0.8974358974358975,
+          "f1": 0.8922713220585561
+        },
+        "micro": {
+          "precision": 0.8974358974358975,
+          "recall": 0.8974358974358975,
+          "f1": 0.8974358974358975
+        },
+        "per_label": {
+          "PRODUCT_INQUIRY": {
+            "support": 2,
+            "tp": 1,
+            "fp": 1,
+            "fn": 1,
+            "tn": 36,
+            "precision": 0.5,
+            "recall": 0.5,
+            "f1": 0.5
+          },
+          "PRICE_INQUIRY": {
+            "support": 2,
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "tn": 37,
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0
+          },
+          "COVERAGE_INQUIRY": {
+            "support": 2,
+            "tp": 2,
+            "fp": 1,
+            "fn": 0,
+            "tn": 36,
+            "precision": 0.6666666666666666,
+            "recall": 1.0,
+            "f1": 0.8
+          },
+          "EXISTING_COVERAGE": {
+            "support": 2,
+            "tp": 1,
+            "fp": 0,
+            "fn": 1,
+            "tn": 37,
+            "precision": 1.0,
+            "recall": 0.5,
+            "f1": 0.6666666666666666
+          },
+          "OBJECTION": {
+            "support": 23,
+            "tp": 22,
+            "fp": 2,
+            "fn": 1,
+            "tn": 14,
+            "precision": 0.9166666666666666,
+            "recall": 0.9565217391304348,
+            "f1": 0.9361702127659575
+          },
+          "COMPARISON": {
+            "support": 2,
+            "tp": 1,
+            "fp": 0,
+            "fn": 1,
+            "tn": 37,
+            "precision": 1.0,
+            "recall": 0.5,
+            "f1": 0.6666666666666666
+          },
+          "PURCHASE_INTEREST": {
+            "support": 2,
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "tn": 37,
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0
+          },
+          "FOLLOW_UP": {
+            "support": 2,
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "tn": 37,
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0
+          },
+          "REJECTION": {
+            "support": 2,
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "tn": 37,
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0
+          }
+        },
+        "confusion_matrix": {
+          "PRODUCT_INQUIRY": {
+            "PRODUCT_INQUIRY": 1,
+            "PRICE_INQUIRY": 0,
+            "COVERAGE_INQUIRY": 0,
+            "EXISTING_COVERAGE": 0,
+            "OBJECTION": 1,
+            "COMPARISON": 0,
+            "PURCHASE_INTEREST": 0,
+            "FOLLOW_UP": 0,
+            "REJECTION": 0
+          },
+          "PRICE_INQUIRY": {
+            "PRODUCT_INQUIRY": 0,
+            "PRICE_INQUIRY": 2,
+            "COVERAGE_INQUIRY": 0,
+            "EXISTING_COVERAGE": 0,
+            "OBJECTION": 0,
+            "COMPARISON": 0,
+            "PURCHASE_INTEREST": 0,
+            "FOLLOW_UP": 0,
+            "REJECTION": 0
+          },
+          "COVERAGE_INQUIRY": {
+            "PRODUCT_INQUIRY": 0,
+            "PRICE_INQUIRY": 0,
+            "COVERAGE_INQUIRY": 2,
+            "EXISTING_COVERAGE": 0,
+            "OBJECTION": 0,
+            "COMPARISON": 0,
+            "PURCHASE_INTEREST": 0,
+            "FOLLOW_UP": 0,
+            "REJECTION": 0
+          },
+          "EXISTING_COVERAGE": {
+            "PRODUCT_INQUIRY": 1,
+            "PRICE_INQUIRY": 0,
+            "COVERAGE_INQUIRY": 0,
+            "EXISTING_COVERAGE": 1,
+            "OBJECTION": 0,
+            "COMPARISON": 0,
+            "PURCHASE_INTEREST": 0,
+            "FOLLOW_UP": 0,
+            "REJECTION": 0
+          },
+          "OBJECTION": {
+            "PRODUCT_INQUIRY": 0,
+            "PRICE_INQUIRY": 0,
+            "COVERAGE_INQUIRY": 1,
+            "EXISTING_COVERAGE": 0,
+            "OBJECTION": 22,
+            "COMPARISON": 0,
+            "PURCHASE_INTEREST": 0,
+            "FOLLOW_UP": 0,
+            "REJECTION": 0
+          },
+          "COMPARISON": {
+            "PRODUCT_INQUIRY": 0,
+            "PRICE_INQUIRY": 0,
+            "COVERAGE_INQUIRY": 0,
+            "EXISTING_COVERAGE": 0,
+            "OBJECTION": 1,
+            "COMPARISON": 1,
+            "PURCHASE_INTEREST": 0,
+            "FOLLOW_UP": 0,
+            "REJECTION": 0
+          },
+          "PURCHASE_INTEREST": {
+            "PRODUCT_INQUIRY": 0,
+            "PRICE_INQUIRY": 0,
+            "COVERAGE_INQUIRY": 0,
+            "EXISTING_COVERAGE": 0,
+            "OBJECTION": 0,
+            "COMPARISON": 0,
+            "PURCHASE_INTEREST": 2,
+            "FOLLOW_UP": 0,
+            "REJECTION": 0
+          },
+          "FOLLOW_UP": {
+            "PRODUCT_INQUIRY": 0,
+            "PRICE_INQUIRY": 0,
+            "COVERAGE_INQUIRY": 0,
+            "EXISTING_COVERAGE": 0,
+            "OBJECTION": 0,
+            "COMPARISON": 0,
+            "PURCHASE_INTEREST": 0,
+            "FOLLOW_UP": 2,
+            "REJECTION": 0
+          },
+          "REJECTION": {
+            "PRODUCT_INQUIRY": 0,
+            "PRICE_INQUIRY": 0,
+            "COVERAGE_INQUIRY": 0,
+            "EXISTING_COVERAGE": 0,
+            "OBJECTION": 0,
+            "COMPARISON": 0,
+            "PURCHASE_INTEREST": 0,
+            "FOLLOW_UP": 0,
+            "REJECTION": 2
+          }
+        }
+      },
+      "objections": {
+        "examples": 39,
+        "correct_or_exact_matches": 28,
+        "accuracy_kind": "exact label-set match",
+        "accuracy": 0.717948717948718,
+        "macro": {
+          "precision": 0.8,
+          "recall": 0.8333333333333334,
+          "f1": 0.8042424242424243
+        },
+        "weighted": {
+          "precision": 0.8020833333333334,
+          "recall": 0.84375,
+          "f1": 0.8107954545454545
+        },
+        "micro": {
+          "precision": 0.7941176470588235,
+          "recall": 0.84375,
+          "f1": 0.8181818181818182
+        },
+        "per_label": {
+          "PRICE_TOO_HIGH": {
+            "support": 4,
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "tn": 35,
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0
+          },
+          "ALREADY_INSURED": {
+            "support": 3,
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "tn": 36,
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0
+          },
+          "NO_NEED": {
+            "support": 2,
+            "tp": 2,
+            "fp": 0,
+            "fn": 0,
+            "tn": 37,
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0
+          },
+          "DO_NOT_TRUST_INSURER": {
+            "support": 3,
+            "tp": 2,
+            "fp": 1,
+            "fn": 1,
+            "tn": 35,
+            "precision": 0.6666666666666666,
+            "recall": 0.6666666666666666,
+            "f1": 0.6666666666666666
+          },
+          "NEED_MORE_INFORMATION": {
+            "support": 3,
+            "tp": 1,
+            "fp": 1,
+            "fn": 2,
+            "tn": 35,
+            "precision": 0.5,
+            "recall": 0.3333333333333333,
+            "f1": 0.4
+          },
+          "COMPARING_OPTIONS": {
+            "support": 3,
+            "tp": 1,
+            "fp": 1,
+            "fn": 2,
+            "tn": 35,
+            "precision": 0.5,
+            "recall": 0.3333333333333333,
+            "f1": 0.4
+          },
+          "BAD_PAST_EXPERIENCE": {
+            "support": 3,
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "tn": 36,
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0
+          },
+          "COVERAGE_NOT_CLEAR": {
+            "support": 3,
+            "tp": 3,
+            "fp": 0,
+            "fn": 0,
+            "tn": 36,
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0
+          },
+          "NEED_FAMILY_APPROVAL": {
+            "support": 3,
+            "tp": 3,
+            "fp": 3,
+            "fn": 0,
+            "tn": 33,
+            "precision": 0.5,
+            "recall": 1.0,
+            "f1": 0.6666666666666666
+          },
+          "NOT_READY": {
+            "support": 5,
+            "tp": 5,
+            "fp": 1,
+            "fn": 0,
+            "tn": 33,
+            "precision": 0.8333333333333334,
+            "recall": 1.0,
+            "f1": 0.9090909090909091
+          }
+        },
+        "hamming_accuracy": 0.9692307692307692
+      },
+      "text_emotion": {
+        "examples": 32,
+        "correct_or_exact_matches": 25,
+        "accuracy_kind": "exact class match",
+        "accuracy": 0.78125,
+        "macro": {
+          "precision": 0.8333333333333334,
+          "recall": 0.78125,
+          "f1": 0.7869047619047619
+        },
+        "weighted": {
+          "precision": 0.8333333333333334,
+          "recall": 0.78125,
+          "f1": 0.7869047619047619
+        },
+        "micro": {
+          "precision": 0.78125,
+          "recall": 0.78125,
+          "f1": 0.78125
+        },
+        "per_label": {
+          "POSITIVE": {
+            "support": 4,
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "tn": 28,
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0
+          },
+          "NEUTRAL": {
+            "support": 4,
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "tn": 28,
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0
+          },
+          "CONCERNED": {
+            "support": 4,
+            "tp": 2,
+            "fp": 4,
+            "fn": 2,
+            "tn": 24,
+            "precision": 0.3333333333333333,
+            "recall": 0.5,
+            "f1": 0.4
+          },
+          "SKEPTICAL": {
+            "support": 4,
+            "tp": 2,
+            "fp": 1,
+            "fn": 2,
+            "tn": 27,
+            "precision": 0.6666666666666666,
+            "recall": 0.5,
+            "f1": 0.5714285714285714
+          },
+          "FRUSTRATED": {
+            "support": 4,
+            "tp": 2,
+            "fp": 0,
+            "fn": 2,
+            "tn": 28,
+            "precision": 1.0,
+            "recall": 0.5,
+            "f1": 0.6666666666666666
+          },
+          "ANGRY": {
+            "support": 4,
+            "tp": 3,
+            "fp": 0,
+            "fn": 1,
+            "tn": 28,
+            "precision": 1.0,
+            "recall": 0.75,
+            "f1": 0.8571428571428571
+          },
+          "ANXIOUS": {
+            "support": 4,
+            "tp": 4,
+            "fp": 2,
+            "fn": 0,
+            "tn": 26,
+            "precision": 0.6666666666666666,
+            "recall": 1.0,
+            "f1": 0.8
+          },
+          "SATISFIED": {
+            "support": 4,
+            "tp": 4,
+            "fp": 0,
+            "fn": 0,
+            "tn": 28,
+            "precision": 1.0,
+            "recall": 1.0,
+            "f1": 1.0
+          }
+        },
+        "confusion_matrix": {
+          "POSITIVE": {
+            "POSITIVE": 4,
+            "NEUTRAL": 0,
+            "CONCERNED": 0,
+            "SKEPTICAL": 0,
+            "FRUSTRATED": 0,
+            "ANGRY": 0,
+            "ANXIOUS": 0,
+            "SATISFIED": 0
+          },
+          "NEUTRAL": {
+            "POSITIVE": 0,
+            "NEUTRAL": 4,
+            "CONCERNED": 0,
+            "SKEPTICAL": 0,
+            "FRUSTRATED": 0,
+            "ANGRY": 0,
+            "ANXIOUS": 0,
+            "SATISFIED": 0
+          },
+          "CONCERNED": {
+            "POSITIVE": 0,
+            "NEUTRAL": 0,
+            "CONCERNED": 2,
+            "SKEPTICAL": 0,
+            "FRUSTRATED": 0,
+            "ANGRY": 0,
+            "ANXIOUS": 2,
+            "SATISFIED": 0
+          },
+          "SKEPTICAL": {
+            "POSITIVE": 0,
+            "NEUTRAL": 0,
+            "CONCERNED": 2,
+            "SKEPTICAL": 2,
+            "FRUSTRATED": 0,
+            "ANGRY": 0,
+            "ANXIOUS": 0,
+            "SATISFIED": 0
+          },
+          "FRUSTRATED": {
+            "POSITIVE": 0,
+            "NEUTRAL": 0,
+            "CONCERNED": 2,
+            "SKEPTICAL": 0,
+            "FRUSTRATED": 2,
+            "ANGRY": 0,
+            "ANXIOUS": 0,
+            "SATISFIED": 0
+          },
+          "ANGRY": {
+            "POSITIVE": 0,
+            "NEUTRAL": 0,
+            "CONCERNED": 0,
+            "SKEPTICAL": 1,
+            "FRUSTRATED": 0,
+            "ANGRY": 3,
+            "ANXIOUS": 0,
+            "SATISFIED": 0
+          },
+          "ANXIOUS": {
+            "POSITIVE": 0,
+            "NEUTRAL": 0,
+            "CONCERNED": 0,
+            "SKEPTICAL": 0,
+            "FRUSTRATED": 0,
+            "ANGRY": 0,
+            "ANXIOUS": 4,
+            "SATISFIED": 0
+          },
+          "SATISFIED": {
+            "POSITIVE": 0,
+            "NEUTRAL": 0,
+            "CONCERNED": 0,
+            "SKEPTICAL": 0,
+            "FRUSTRATED": 0,
+            "ANGRY": 0,
+            "ANXIOUS": 0,
+            "SATISFIED": 4
+          }
+        }
+      }
+    },
+    "naive_bayes": {
+      "intent": {
+        "examples": 39,
+        "correct_or_exact_matches": 19,
+        "accuracy_kind": "exact class match",
+        "accuracy": 0.48717948717948717,
+        "macro": {
+          "precision": 0.28965141612200435,
+          "recall": 0.34541062801932365,
+          "f1": 0.2761904761904762
+        },
+        "weighted": {
+          "precision": 0.5771241830065359,
+          "recall": 0.48717948717948717,
+          "f1": 0.5043956043956044
+        },
+        "micro": {
+          "precision": 0.48717948717948717,
+          "recall": 0.48717948717948717,
+          "f1": 0.48717948717948717
+        },
+        "per_label": {
+          "PRODUCT_INQUIRY": {
+            "support": 2,
+            "tp": 0,
+            "fp": 3,
+            "fn": 2,
+            "tn": 34,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "PRICE_INQUIRY": {
+            "support": 2,
+            "tp": 1,
+            "fp": 3,
+            "fn": 1,
+            "tn": 34,
+            "precision": 0.25,
+            "recall": 0.5,
+            "f1": 0.3333333333333333
+          },
+          "COVERAGE_INQUIRY": {
+            "support": 2,
+            "tp": 0,
+            "fp": 0,
+            "fn": 2,
+            "tn": 37,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "EXISTING_COVERAGE": {
+            "support": 2,
+            "tp": 1,
+            "fp": 4,
+            "fn": 1,
+            "tn": 33,
+            "precision": 0.2,
+            "recall": 0.5,
+            "f1": 0.2857142857142857
+          },
+          "OBJECTION": {
+            "support": 23,
+            "tp": 14,
+            "fp": 3,
+            "fn": 9,
+            "tn": 13,
+            "precision": 0.8235294117647058,
+            "recall": 0.6086956521739131,
+            "f1": 0.7
+          },
+          "COMPARISON": {
+            "support": 2,
+            "tp": 0,
+            "fp": 1,
+            "fn": 2,
+            "tn": 36,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "PURCHASE_INTEREST": {
+            "support": 2,
+            "tp": 0,
+            "fp": 2,
+            "fn": 2,
+            "tn": 35,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "FOLLOW_UP": {
+            "support": 2,
+            "tp": 1,
+            "fp": 0,
+            "fn": 1,
+            "tn": 37,
+            "precision": 1.0,
+            "recall": 0.5,
+            "f1": 0.6666666666666666
+          },
+          "REJECTION": {
+            "support": 2,
+            "tp": 2,
+            "fp": 4,
+            "fn": 0,
+            "tn": 33,
+            "precision": 0.3333333333333333,
+            "recall": 1.0,
+            "f1": 0.5
+          }
+        },
+        "confusion_matrix": {
+          "PRODUCT_INQUIRY": {
+            "PRODUCT_INQUIRY": 0,
+            "PRICE_INQUIRY": 0,
+            "COVERAGE_INQUIRY": 0,
+            "EXISTING_COVERAGE": 0,
+            "OBJECTION": 1,
+            "COMPARISON": 0,
+            "PURCHASE_INTEREST": 0,
+            "FOLLOW_UP": 0,
+            "REJECTION": 1
+          },
+          "PRICE_INQUIRY": {
+            "PRODUCT_INQUIRY": 0,
+            "PRICE_INQUIRY": 1,
+            "COVERAGE_INQUIRY": 0,
+            "EXISTING_COVERAGE": 1,
+            "OBJECTION": 0,
+            "COMPARISON": 0,
+            "PURCHASE_INTEREST": 0,
+            "FOLLOW_UP": 0,
+            "REJECTION": 0
+          },
+          "COVERAGE_INQUIRY": {
+            "PRODUCT_INQUIRY": 1,
+            "PRICE_INQUIRY": 0,
+            "COVERAGE_INQUIRY": 0,
+            "EXISTING_COVERAGE": 0,
+            "OBJECTION": 1,
+            "COMPARISON": 0,
+            "PURCHASE_INTEREST": 0,
+            "FOLLOW_UP": 0,
+            "REJECTION": 0
+          },
+          "EXISTING_COVERAGE": {
+            "PRODUCT_INQUIRY": 1,
+            "PRICE_INQUIRY": 0,
+            "COVERAGE_INQUIRY": 0,
+            "EXISTING_COVERAGE": 1,
+            "OBJECTION": 0,
+            "COMPARISON": 0,
+            "PURCHASE_INTEREST": 0,
+            "FOLLOW_UP": 0,
+            "REJECTION": 0
+          },
+          "OBJECTION": {
+            "PRODUCT_INQUIRY": 1,
+            "PRICE_INQUIRY": 1,
+            "COVERAGE_INQUIRY": 0,
+            "EXISTING_COVERAGE": 3,
+            "OBJECTION": 14,
+            "COMPARISON": 1,
+            "PURCHASE_INTEREST": 1,
+            "FOLLOW_UP": 0,
+            "REJECTION": 2
+          },
+          "COMPARISON": {
+            "PRODUCT_INQUIRY": 0,
+            "PRICE_INQUIRY": 0,
+            "COVERAGE_INQUIRY": 0,
+            "EXISTING_COVERAGE": 0,
+            "OBJECTION": 0,
+            "COMPARISON": 0,
+            "PURCHASE_INTEREST": 1,
+            "FOLLOW_UP": 0,
+            "REJECTION": 1
+          },
+          "PURCHASE_INTEREST": {
+            "PRODUCT_INQUIRY": 0,
+            "PRICE_INQUIRY": 1,
+            "COVERAGE_INQUIRY": 0,
+            "EXISTING_COVERAGE": 0,
+            "OBJECTION": 1,
+            "COMPARISON": 0,
+            "PURCHASE_INTEREST": 0,
+            "FOLLOW_UP": 0,
+            "REJECTION": 0
+          },
+          "FOLLOW_UP": {
+            "PRODUCT_INQUIRY": 0,
+            "PRICE_INQUIRY": 1,
+            "COVERAGE_INQUIRY": 0,
+            "EXISTING_COVERAGE": 0,
+            "OBJECTION": 0,
+            "COMPARISON": 0,
+            "PURCHASE_INTEREST": 0,
+            "FOLLOW_UP": 1,
+            "REJECTION": 0
+          },
+          "REJECTION": {
+            "PRODUCT_INQUIRY": 0,
+            "PRICE_INQUIRY": 0,
+            "COVERAGE_INQUIRY": 0,
+            "EXISTING_COVERAGE": 0,
+            "OBJECTION": 0,
+            "COMPARISON": 0,
+            "PURCHASE_INTEREST": 0,
+            "FOLLOW_UP": 0,
+            "REJECTION": 2
+          }
+        }
+      },
+      "objections": {
+        "examples": 39,
+        "correct_or_exact_matches": 11,
+        "accuracy_kind": "exact label-set match",
+        "accuracy": 0.28205128205128205,
+        "macro": {
+          "precision": 0.4,
+          "recall": 0.3466666666666667,
+          "f1": 0.34582417582417585
+        },
+        "weighted": {
+          "precision": 0.40625,
+          "recall": 0.375,
+          "f1": 0.3626717032967033
+        },
+        "micro": {
+          "precision": 0.41379310344827586,
+          "recall": 0.375,
+          "f1": 0.39344262295081966
+        },
+        "per_label": {
+          "PRICE_TOO_HIGH": {
+            "support": 4,
+            "tp": 0,
+            "fp": 4,
+            "fn": 4,
+            "tn": 31,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "ALREADY_INSURED": {
+            "support": 3,
+            "tp": 2,
+            "fp": 2,
+            "fn": 1,
+            "tn": 34,
+            "precision": 0.5,
+            "recall": 0.6666666666666666,
+            "f1": 0.5714285714285714
+          },
+          "NO_NEED": {
+            "support": 2,
+            "tp": 0,
+            "fp": 0,
+            "fn": 2,
+            "tn": 37,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "DO_NOT_TRUST_INSURER": {
+            "support": 3,
+            "tp": 1,
+            "fp": 0,
+            "fn": 2,
+            "tn": 36,
+            "precision": 1.0,
+            "recall": 0.3333333333333333,
+            "f1": 0.5
+          },
+          "NEED_MORE_INFORMATION": {
+            "support": 3,
+            "tp": 1,
+            "fp": 1,
+            "fn": 2,
+            "tn": 35,
+            "precision": 0.5,
+            "recall": 0.3333333333333333,
+            "f1": 0.4
+          },
+          "COMPARING_OPTIONS": {
+            "support": 3,
+            "tp": 0,
+            "fp": 2,
+            "fn": 3,
+            "tn": 34,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "BAD_PAST_EXPERIENCE": {
+            "support": 3,
+            "tp": 1,
+            "fp": 1,
+            "fn": 2,
+            "tn": 35,
+            "precision": 0.5,
+            "recall": 0.3333333333333333,
+            "f1": 0.4
+          },
+          "COVERAGE_NOT_CLEAR": {
+            "support": 3,
+            "tp": 2,
+            "fp": 2,
+            "fn": 1,
+            "tn": 34,
+            "precision": 0.5,
+            "recall": 0.6666666666666666,
+            "f1": 0.5714285714285714
+          },
+          "NEED_FAMILY_APPROVAL": {
+            "support": 3,
+            "tp": 1,
+            "fp": 1,
+            "fn": 2,
+            "tn": 35,
+            "precision": 0.5,
+            "recall": 0.3333333333333333,
+            "f1": 0.4
+          },
+          "NOT_READY": {
+            "support": 5,
+            "tp": 4,
+            "fp": 4,
+            "fn": 1,
+            "tn": 30,
+            "precision": 0.5,
+            "recall": 0.8,
+            "f1": 0.6153846153846154
+          }
+        },
+        "hamming_accuracy": 0.9051282051282051
+      },
+      "text_emotion": {
+        "examples": 32,
+        "correct_or_exact_matches": 3,
+        "accuracy_kind": "exact class match",
+        "accuracy": 0.09375,
+        "macro": {
+          "precision": 0.047371031746031744,
+          "recall": 0.09375,
+          "f1": 0.0627913752913753
+        },
+        "weighted": {
+          "precision": 0.047371031746031744,
+          "recall": 0.09375,
+          "f1": 0.0627913752913753
+        },
+        "micro": {
+          "precision": 0.09375,
+          "recall": 0.09375,
+          "f1": 0.09375
+        },
+        "per_label": {
+          "POSITIVE": {
+            "support": 4,
+            "tp": 1,
+            "fp": 7,
+            "fn": 3,
+            "tn": 21,
+            "precision": 0.125,
+            "recall": 0.25,
+            "f1": 0.16666666666666666
+          },
+          "NEUTRAL": {
+            "support": 4,
+            "tp": 0,
+            "fp": 0,
+            "fn": 4,
+            "tn": 28,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "CONCERNED": {
+            "support": 4,
+            "tp": 1,
+            "fp": 6,
+            "fn": 3,
+            "tn": 22,
+            "precision": 0.14285714285714285,
+            "recall": 0.25,
+            "f1": 0.18181818181818182
+          },
+          "SKEPTICAL": {
+            "support": 4,
+            "tp": 0,
+            "fp": 2,
+            "fn": 4,
+            "tn": 26,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "FRUSTRATED": {
+            "support": 4,
+            "tp": 0,
+            "fp": 3,
+            "fn": 4,
+            "tn": 25,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "ANGRY": {
+            "support": 4,
+            "tp": 1,
+            "fp": 8,
+            "fn": 3,
+            "tn": 20,
+            "precision": 0.1111111111111111,
+            "recall": 0.25,
+            "f1": 0.15384615384615385
+          },
+          "ANXIOUS": {
+            "support": 4,
+            "tp": 0,
+            "fp": 2,
+            "fn": 4,
+            "tn": 26,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          },
+          "SATISFIED": {
+            "support": 4,
+            "tp": 0,
+            "fp": 1,
+            "fn": 4,
+            "tn": 27,
+            "precision": 0.0,
+            "recall": 0.0,
+            "f1": 0.0
+          }
+        },
+        "confusion_matrix": {
+          "POSITIVE": {
+            "POSITIVE": 1,
+            "NEUTRAL": 0,
+            "CONCERNED": 0,
+            "SKEPTICAL": 0,
+            "FRUSTRATED": 0,
+            "ANGRY": 2,
+            "ANXIOUS": 1,
+            "SATISFIED": 0
+          },
+          "NEUTRAL": {
+            "POSITIVE": 1,
+            "NEUTRAL": 0,
+            "CONCERNED": 1,
+            "SKEPTICAL": 1,
+            "FRUSTRATED": 0,
+            "ANGRY": 1,
+            "ANXIOUS": 0,
+            "SATISFIED": 0
+          },
+          "CONCERNED": {
+            "POSITIVE": 1,
+            "NEUTRAL": 0,
+            "CONCERNED": 1,
+            "SKEPTICAL": 0,
+            "FRUSTRATED": 1,
+            "ANGRY": 1,
+            "ANXIOUS": 0,
+            "SATISFIED": 0
+          },
+          "SKEPTICAL": {
+            "POSITIVE": 0,
+            "NEUTRAL": 0,
+            "CONCERNED": 1,
+            "SKEPTICAL": 0,
+            "FRUSTRATED": 0,
+            "ANGRY": 1,
+            "ANXIOUS": 1,
+            "SATISFIED": 1
+          },
+          "FRUSTRATED": {
+            "POSITIVE": 0,
+            "NEUTRAL": 0,
+            "CONCERNED": 2,
+            "SKEPTICAL": 0,
+            "FRUSTRATED": 0,
+            "ANGRY": 2,
+            "ANXIOUS": 0,
+            "SATISFIED": 0
+          },
+          "ANGRY": {
+            "POSITIVE": 1,
+            "NEUTRAL": 0,
+            "CONCERNED": 1,
+            "SKEPTICAL": 0,
+            "FRUSTRATED": 1,
+            "ANGRY": 1,
+            "ANXIOUS": 0,
+            "SATISFIED": 0
+          },
+          "ANXIOUS": {
+            "POSITIVE": 2,
+            "NEUTRAL": 0,
+            "CONCERNED": 1,
+            "SKEPTICAL": 0,
+            "FRUSTRATED": 0,
+            "ANGRY": 1,
+            "ANXIOUS": 0,
+            "SATISFIED": 0
+          },
+          "SATISFIED": {
+            "POSITIVE": 2,
+            "NEUTRAL": 0,
+            "CONCERNED": 0,
+            "SKEPTICAL": 1,
+            "FRUSTRATED": 1,
+            "ANGRY": 0,
+            "ANXIOUS": 0,
+            "SATISFIED": 0
+          }
+        }
+      }
+    }
+  }
+}

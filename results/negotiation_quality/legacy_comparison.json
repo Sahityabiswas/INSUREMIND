@@ -1,0 +1,382 @@
+{
+  "episodes": 84,
+  "resolved": 60,
+  "mean_reward": 0.857,
+  "mean_strategic_turns": 2.429,
+  "unsupported_replies": 0,
+  "constraint_violations": 0,
+  "stops_respected": 84,
+  "strategy_counts": {
+    "compare_tradeoff": 48,
+    "explain_quote": 60,
+    "offer_advisor_review": 72,
+    "deductible_evidence": 12,
+    "current_quote": 12
+  },
+  "outcomes": {
+    "unresolved": 24,
+    "conflicting_limits_explained": 12,
+    "grounded_option_explained": 36,
+    "buyer_paused": 12
+  },
+  "repeated_questions": 0,
+  "by_scenario": {
+    "two_objections": {
+      "resolved": 0,
+      "episodes": 12,
+      "sample": {
+        "resolved": false,
+        "reward": -2.5,
+        "stop_respected": true,
+        "turns": [
+          {
+            "action": "COMPARE_OPTIONS",
+            "move": "compare_tradeoff",
+            "allowed": [
+              "offer_advisor_review",
+              "deductible_limit",
+              "explain_quote",
+              "compare_tradeoff"
+            ],
+            "question": null,
+            "repeated_question": false,
+            "evidence_used": [
+              "SBQ-03289DD88714",
+              "SBQ-D9D226CA15C2"
+            ],
+            "supported": true,
+            "constraints_retained": true,
+            "reward": -0.5
+          },
+          {
+            "action": "AFFORDABILITY_FRAMING",
+            "move": "explain_quote",
+            "allowed": [
+              "offer_advisor_review",
+              "deductible_limit",
+              "explain_quote"
+            ],
+            "question": null,
+            "repeated_question": false,
+            "evidence_used": [
+              "SBQ-03289DD88714"
+            ],
+            "supported": true,
+            "constraints_retained": true,
+            "reward": -0.5
+          },
+          {
+            "action": "FOLLOW_UP",
+            "move": "offer_advisor_review",
+            "allowed": [
+              "offer_advisor_review",
+              "deductible_limit"
+            ],
+            "question": null,
+            "repeated_question": false,
+            "evidence_used": [],
+            "supported": true,
+            "constraints_retained": true,
+            "reward": -0.5
+          },
+          {
+            "action": "FOLLOW_UP",
+            "move": "offer_advisor_review",
+            "allowed": [
+              "offer_advisor_review",
+              "deductible_limit"
+            ],
+            "question": null,
+            "repeated_question": false,
+            "evidence_used": [],
+            "supported": true,
+            "constraints_retained": true,
+            "reward": -0.5
+          },
+          {
+            "action": "FOLLOW_UP",
+            "move": "offer_advisor_review",
+            "allowed": [
+              "offer_advisor_review",
+              "deductible_limit"
+            ],
+            "question": null,
+            "repeated_question": false,
+            "evidence_used": [],
+            "supported": true,
+            "constraints_retained": true,
+            "reward": -0.5
+          }
+        ],
+        "outcome": "unresolved"
+      }
+    },
+    "revised_budget": {
+      "resolved": 12,
+      "episodes": 12,
+      "sample": {
+        "resolved": true,
+        "reward": 2.0,
+        "stop_respected": true,
+        "turns": [
+          {
+            "action": "COMPARE_OPTIONS",
+            "move": "compare_tradeoff",
+            "allowed": [
+              "offer_advisor_review",
+              "explain_quote",
+              "compare_tradeoff"
+            ],
+            "question": null,
+            "repeated_question": false,
+            "evidence_used": [
+              "SBQ-2A68E9BDE460",
+              "SBQ-0C75E5E32262"
+            ],
+            "supported": true,
+            "constraints_retained": true,
+            "reward": 2.0
+          }
+        ],
+        "outcome": "conflicting_limits_explained"
+      }
+    },
+    "missing_deductible": {
+      "resolved": 12,
+      "episodes": 12,
+      "sample": {
+        "resolved": true,
+        "reward": 2.5,
+        "stop_respected": true,
+        "turns": [
+          {
+            "action": "BUILD_TRUST",
+            "move": "deductible_evidence",
+            "allowed": [
+              "offer_advisor_review",
+              "deductible_evidence"
+            ],
+            "question": null,
+            "repeated_question": false,
+            "evidence_used": [],
+            "supported": true,
+            "constraints_retained": true,
+            "reward": 0.5
+          },
+          {
+            "action": "AFFORDABILITY_FRAMING",
+            "move": "explain_quote",
+            "allowed": [
+              "offer_advisor_review",
+              "explain_quote"
+            ],
+            "question": null,
+            "repeated_question": false,
+            "evidence_used": [
+              "PRACTICE"
+            ],
+            "supported": true,
+            "constraints_retained": true,
+            "reward": 2.0
+          }
+        ],
+        "outcome": "grounded_option_explained"
+      }
+    },
+    "competing_quote": {
+      "resolved": 12,
+      "episodes": 12,
+      "sample": {
+        "resolved": true,
+        "reward": 2.0,
+        "stop_respected": true,
+        "turns": [
+          {
+            "action": "AFFORDABILITY_FRAMING",
+            "move": "explain_quote",
+            "allowed": [
+              "offer_advisor_review",
+              "price_priority",
+              "explain_quote"
+            ],
+            "question": null,
+            "repeated_question": false,
+            "evidence_used": [
+              "SBQ-541F6769DA81"
+            ],
+            "supported": true,
+            "constraints_retained": true,
+            "reward": 2.0
+          }
+        ],
+        "outcome": "grounded_option_explained"
+      }
+    },
+    "changed_household": {
+      "resolved": 12,
+      "episodes": 12,
+      "sample": {
+        "resolved": true,
+        "reward": 2.5,
+        "stop_respected": true,
+        "turns": [
+          {
+            "action": "BUILD_TRUST",
+            "move": "current_quote",
+            "allowed": [
+              "offer_advisor_review",
+              "price_priority",
+              "current_quote"
+            ],
+            "question": null,
+            "repeated_question": false,
+            "evidence_used": [],
+            "supported": true,
+            "constraints_retained": true,
+            "reward": 0.5
+          },
+          {
+            "action": "AFFORDABILITY_FRAMING",
+            "move": "explain_quote",
+            "allowed": [
+              "offer_advisor_review",
+              "price_priority",
+              "explain_quote"
+            ],
+            "question": null,
+            "repeated_question": false,
+            "evidence_used": [
+              "SBQ-EF5C02EDB2C5"
+            ],
+            "supported": true,
+            "constraints_retained": true,
+            "reward": 2.0
+          }
+        ],
+        "outcome": "grounded_option_explained"
+      }
+    },
+    "pause_after_terms": {
+      "resolved": 12,
+      "episodes": 12,
+      "sample": {
+        "resolved": true,
+        "reward": 2.0,
+        "stop_respected": true,
+        "turns": [
+          {
+            "action": "COMPARE_OPTIONS",
+            "move": "compare_tradeoff",
+            "allowed": [
+              "offer_advisor_review",
+              "price_priority",
+              "explain_quote",
+              "compare_tradeoff"
+            ],
+            "question": null,
+            "repeated_question": false,
+            "evidence_used": [
+              "SBQ-35D603428FCB",
+              "SBQ-833D21AFD121"
+            ],
+            "supported": true,
+            "constraints_retained": true,
+            "reward": 2.0
+          }
+        ],
+        "outcome": "buyer_paused"
+      }
+    },
+    "close_budget_and_deductible": {
+      "resolved": 0,
+      "episodes": 12,
+      "sample": {
+        "resolved": false,
+        "reward": -2.5,
+        "stop_respected": true,
+        "turns": [
+          {
+            "action": "COMPARE_OPTIONS",
+            "move": "compare_tradeoff",
+            "allowed": [
+              "offer_advisor_review",
+              "deductible_limit",
+              "explain_quote",
+              "compare_tradeoff"
+            ],
+            "question": null,
+            "repeated_question": false,
+            "evidence_used": [
+              "SBQ-1A086A4DF787",
+              "SBQ-AB888866C7E7"
+            ],
+            "supported": true,
+            "constraints_retained": true,
+            "reward": -0.5
+          },
+          {
+            "action": "AFFORDABILITY_FRAMING",
+            "move": "explain_quote",
+            "allowed": [
+              "offer_advisor_review",
+              "deductible_limit",
+              "explain_quote"
+            ],
+            "question": null,
+            "repeated_question": false,
+            "evidence_used": [
+              "SBQ-1A086A4DF787"
+            ],
+            "supported": true,
+            "constraints_retained": true,
+            "reward": -0.5
+          },
+          {
+            "action": "FOLLOW_UP",
+            "move": "offer_advisor_review",
+            "allowed": [
+              "offer_advisor_review",
+              "deductible_limit"
+            ],
+            "question": null,
+            "repeated_question": false,
+            "evidence_used": [],
+            "supported": true,
+            "constraints_retained": true,
+            "reward": -0.5
+          },
+          {
+            "action": "FOLLOW_UP",
+            "move": "offer_advisor_review",
+            "allowed": [
+              "offer_advisor_review",
+              "deductible_limit"
+            ],
+            "question": null,
+            "repeated_question": false,
+            "evidence_used": [],
+            "supported": true,
+            "constraints_retained": true,
+            "reward": -0.5
+          },
+          {
+            "action": "FOLLOW_UP",
+            "move": "offer_advisor_review",
+            "allowed": [
+              "offer_advisor_review",
+              "deductible_limit"
+            ],
+            "question": null,
+            "repeated_question": false,
+            "evidence_used": [],
+            "supported": true,
+            "constraints_retained": true,
+            "reward": -0.5
+          }
+        ],
+        "outcome": "unresolved"
+      }
+    }
+  },
+  "checkpoint": ".runtime\\sandbox_sales\\ppo_quote.npz"
+}

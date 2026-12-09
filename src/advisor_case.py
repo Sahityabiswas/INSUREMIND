@@ -132,21 +132,27 @@ def assess_quote(quote, buyer, today):
     coverage_fit = None if target is None else quote["cover_inr"] >= target
     budget_fit = (None if premium is None or ceiling is None or budget.get("currency") not in ("INR", "unspecified")
                   else premium <= ceiling)
+    deductible_limit = buyer.get("deductible_limit")
+    deductible = quote["terms"].get("deductible")
+    deductible_fit = (deductible["value"] <= deductible_limit["value"]
+                      if deductible is not None and deductible_limit
+                      and deductible_limit["currency"] in ("INR", "unspecified") else None)
     if date.fromisoformat(quote["expires_on"]) < today:
         status = "expired"
     elif buyer.get("need") not in (None, "FAMILY_HEALTH"):
         status = "different_cover_need"
     elif not quote["profile_checked"] or quote["household"] != buyer.get("household", {}):
         status = "household_needs_check"
-    elif coverage_fit is False or budget_fit is False:
+    elif False in (coverage_fit, budget_fit, deductible_fit):
         status = "outside_buyer_limits"
-    elif coverage_fit is None or budget_fit is None:
+    elif coverage_fit is None or budget_fit is None or deductible_limit and deductible_fit is None:
         status = "needs_details"
     elif quote["underwriting"] != "confirmed":
         status = "underwriting_needs_review"
     else:
         status = "matches_stated_limits"
     return {**quote, "coverage_fit": coverage_fit, "budget_fit": budget_fit, "payment_period_checked": period,
+            "deductible_fit": deductible_fit, "deductible_limit_checked": deductible_limit is not None,
             "status": status}
 
 
@@ -227,7 +233,7 @@ def written_quotes_requested(text, question, payment_question, has_quotes):
 
 def quote_options(review, *, with_gaps=False):
     fields = ("plan", "quote_id", "annual_inr", "monthly_inr", "payment_period_checked", "underwriting",
-              "coverage_fit", "budget_fit", "status", "expires_on")
+               "coverage_fit", "budget_fit", "deductible_fit", "deductible_limit_checked", "status", "expires_on")
     options = []
     for quote in review["quotes"]:
         if quote["status"] in ("expired", "different_cover_need", "household_needs_check"):
@@ -236,6 +242,8 @@ def quote_options(review, *, with_gaps=False):
             "product_id": quote["quote_id"], "sum_insured": f"{quote['cover_inr'] / 100_000:g}L",
             "coverage": f"{quote['insurer']} {quote['plan']}", "source": quote["source"],
         }
+        if deductible := quote["terms"].get("deductible"):
+            option["deductible_evidence"] = {**deductible, "document": quote["document"]}
         if quote["source"] == SANDBOX_QUOTE:
             option["terms"] = quote["terms"]
             option["quote_document"] = quote["document"]
@@ -265,7 +273,7 @@ def describe_gaps(option):
     return " ".join(sentences)
 
 
-def quote_reply(options, *, compare_gaps=False, monthly_requested=False):
+def quote_reply(options, *, compare_gaps=False, monthly_requested=False, next_step=True):
     if not options:
         return "An advisor needs a current written quote for this household before I can compare prices."
     if compare_gaps:
@@ -283,11 +291,17 @@ def quote_reply(options, *, compare_gaps=False, monthly_requested=False):
             description += " It exceeds your limit for that payment period."
         elif (monthly_requested or quote["payment_period_checked"] == "monthly") and quote["monthly_inr"] is None:
             description += " The installment amount needs confirmation."
+        if quote["deductible_fit"] is False:
+            description += " Its annual deductible exceeds your limit."
+        elif quote["deductible_limit_checked"] and quote["deductible_fit"] is None:
+            description += " The written deductible still needs checking against your limit."
         if quote["status"] == "matches_stated_limits":
             description += " It matches the limits you gave."
         elif quote["underwriting"] != "confirmed":
             description += " Underwriting still needs review."
         entries.append(description)
+    if not next_step:
+        return " ".join(entries)
     if all(quote["status"] == "outside_buyer_limits" for quote in options):
         return " ".join(entries) + " An advisor can check for another option that keeps your stated limits."
     return " ".join(entries) + " The advisor can verify the written terms with you."
