@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="styles.css">
   <script src="vendor/lucide.min.js" defer></script>
   <script src="audio.js" defer></script>
-  <script src="app.js?v=hosted1" defer></script>
+  <script src="app.js?v=cloud1" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -55,7 +55,10 @@
         <fieldset><legend>Decision policy</legend><div class="segmented" id="policy-control"><button type="button" data-policy="ppo" class="selected" aria-pressed="true"><i data-lucide="brain-circuit"></i>PPO</button><button type="button" data-policy="rule" aria-pressed="false"><i data-lucide="list-checks"></i>Rules</button></div></fieldset>
         <label>Language classifier<select id="nlp-backend"><option value="transformer">MiniLM + RoBERTa</option><option value="nb">Naive Bayes baseline</option></select></label>
         <span id="nlp-status" class="model-detail" role="status">Checking classifiers</span>
-        <fieldset><legend>Response engine</legend><div class="segmented" id="generator-control"><button type="button" data-generator="hybrid" class="selected" aria-pressed="true" title="Deterministic task replies; local LLM for open-ended wording">Hybrid</button><button type="button" data-generator="ollama" aria-pressed="false" title="Local LLM wording">LLM</button><button type="button" data-generator="hosted" aria-pressed="false" title="Use the server's hosted API for conversation text">Hosted API</button><button type="button" data-generator="template" aria-pressed="false">Templates</button></div></fieldset>
+        <fieldset><legend>Response engine</legend>
+          <div class="segmented" id="generator-control"><button type="button" data-generator="hybrid" class="selected" aria-pressed="true" title="Deterministic task replies; local LLM for open-ended wording">Hybrid</button><button type="button" data-generator="ollama" aria-pressed="false" title="Local LLM wording">LLM</button><button type="button" data-generator="hosted" aria-pressed="false" title="Use the server's hosted API for conversation text">Hosted API</button><button type="button" data-generator="openrouter" aria-pressed="false" title="NVIDIA Nemotron 3.5 Lightning (free) for generic wording">OpenRouter</button><button type="button" data-generator="template" aria-pressed="false">Templates</button></div>
+          <span id="openrouter-status" role="status" hidden></span>
+        </fieldset>
         <button class="button apply-profile" id="apply-profile" type="submit" disabled><i data-lucide="check"></i>Apply profile</button>
       </form>
       <section class="scenario-section">

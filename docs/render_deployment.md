@@ -1,0 +1,22 @@
+# INSUREMIND on Render
+
+The hosted research demo serves the browser app and its authenticated Python backend on one HTTPS origin. It includes the quote-aware PPO checkpoint, the Naive Bayes classifier, Vosk recognition, Linux speech playback via eSpeak NG, and the OpenRouter Nemotron option.
+
+## Render service
+
+Create a Docker web service from this repository and the branch containing the deployment files. The service blueprint chooses the **Free** instance. If setting the service up manually, use the root `Dockerfile` and set the health check to `/healthz`. Render supplies `PORT` and `RENDER_EXTERNAL_URL` at runtime. [Free instance limits](https://render.com/docs/free) · [Environment variables](https://render.com/docs/environment-variables)
+
+Set these two values in the service's private **Environment** settings, or upload each as a Render secret file using the variable name as the filename.
+
+| Variable | Value |
+| --- | --- |
+| `OPENROUTER_API_KEY` | Your OpenRouter provider key |
+| `INSUREMIND_MOBILE_KEY` | A separate random phone pairing key containing 32–128 URL-safe characters |
+
+The Docker build copies an allowlist of application files and inference assets. Local credentials, private runtime files, and unrelated training data are excluded from the build context. API endpoints require the pairing key. The health endpoint and the browser's static files are public.
+
+## Use on a phone
+
+Open the HTTPS service URL and enter the phone pairing key in the app. The browser can also accept a private link in the form `https://<service>.onrender.com/#key=<phone-pairing-key>`. That link uses the mobile key. OpenRouter's provider credential stays in the service's environment.
+
+Free web services sleep after 15 minutes without traffic. Opening the app wakes it, which can take about a minute. Active conversation sessions are in memory and need to be recreated after a restart. [Render free web services](https://render.com/docs/free#free-web-services)

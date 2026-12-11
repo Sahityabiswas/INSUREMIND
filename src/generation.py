@@ -4,6 +4,7 @@ from http.client import HTTPException
 import json
 import math
 import os
+from pathlib import Path
 import re
 import time
 from urllib.error import HTTPError, URLError
@@ -19,11 +20,15 @@ from .health_reference import REFERENCE_TASK, reference_reply
 from .negotiation_policy import STRATEGY_TASK, strategy_reply
 from .sandbox_insurer import SALES_TASK, sales_reply
 
-GENERATORS = ("template", "ollama", "hybrid", "hosted")
+HOSTED_GENERATORS = ("hosted", "openrouter")
+GENERATORS = ("template", "ollama", "hybrid", *HOSTED_GENERATORS)
 OPENAI_CHAT_URL = "https://api.openai.com/v1/chat/completions"
 DEFAULT_HOSTED_MODEL = "gpt-5.4-mini"
 OLLAMA_CLOUD_CHAT_URL = "https://ollama.com/api/chat"
 DEFAULT_OLLAMA_CLOUD_MODEL = "gemma4"
+OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions"
+OPENROUTER_MODEL = "nvidia/nemotron-3.5-lightning:free"
+OPENROUTER_KEY_FILE = Path(__file__).resolve().parents[1] / ".runtime" / "openrouter-api-key"
 
 PRODUCT_ACTIONS = {"EXPLAIN_PRODUCT", "PERSONALIZE", "COMPARE_OPTIONS", "OFFER_ALTERNATIVE",
                    "AFFORDABILITY_FRAMING", "ASK_FOR_COMMITMENT"}
@@ -236,6 +241,64 @@ class HostedClient:
             raise HostedModelError("model_unavailable", "The hosted model connection was interrupted.") from None
         except (UnicodeError, ValueError):
             raise HostedModelError("hosted_invalid_response", "The hosted model returned an invalid reply.") from None
+
+
+class OpenRouterClient(HostedClient):
+    """Use the free Nemotron endpoint with only generic wording inputs."""
+
+    def __init__(self):
+        self.endpoint = OPENROUTER_CHAT_URL
+        self.model = OPENROUTER_MODEL
+        self.timeout = 20.0
+        self.last_metrics = {}
+        self._key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+        if not self._key:
+            try:
+                self._key = OPENROUTER_KEY_FILE.read_text(encoding="utf-8").strip()
+            except (OSError, UnicodeError):
+                self._key = ""
+
+    def status(self):
+        return {"configured": bool(self._key), "model": self.model, "provider": "openrouter",
+                "issue": None if self._key else "hosted_key_missing"}
+
+    def complete(self, _system, payload):
+        self.last_metrics = {}
+        if not self._key:
+            raise HostedModelError("hosted_key_missing", "Set the OpenRouter API key on the INSUREMIND backend.")
+        strategy = payload["strategy"]
+        openings = payload.get("negotiation_openings")
+        if openings:
+            system = "Choose the most natural approved acknowledgment. Reply with only its option ID."
+            context = {"approved_openings": openings, "concern": payload.get("concern")}
+        else:
+            system = (LIVE_WORDING + " Write one or two short sentences for the assigned generic task. "
+                      "Include no figures, personal details, or product claims. Return plain text only.")
+            context = {"strategy": strategy, "task": payload["task"]}
+        body = {"model": self.model, "messages": [{"role": "system", "content": system},
+                {"role": "user", "content": json.dumps(context)}], "stream": False,
+                "max_completion_tokens": 120, "temperature": 0.2, "reasoning": {"effort": "none"}}
+        data = self.send(body)
+        try:
+            choice = data["choices"][0]
+            message = choice["message"]
+            finish = choice["finish_reason"]
+            if finish == "length":
+                raise IncompleteModelReply("OpenRouter reply reached the token limit.")
+            if finish == "content_filter" or message.get("refusal"):
+                raise HostedModelError("hosted_declined_reply", "The OpenRouter model declined to generate a reply.")
+            text = message["content"]
+            if finish != "stop" or not isinstance(text, str) or not text.strip():
+                raise ValueError()
+        except IncompleteModelReply:
+            raise
+        except (ValueError, AttributeError, IndexError, KeyError, TypeError):
+            raise HostedModelError("hosted_invalid_response", "OpenRouter returned an invalid reply.") from None
+        usage = data.get("usage")
+        if isinstance(usage, dict):
+            self.last_metrics = {key: usage[key] for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+                                 if type(usage.get(key)) is int}
+        return {"strategy": strategy, "text": text.strip()}
 
 
 def template_response(action, facts, opening=None):
@@ -521,8 +584,14 @@ class ResponseGenerator:
         if provider not in GENERATORS:
             raise ValueError("Unknown generator provider")
         self.provider = provider
-        self.client = client or (HostedClient() if provider == "hosted" else
-                                 OllamaClient(profile="voice" if provider == "hybrid" else "standard"))
+        if client is not None:
+            self.client = client
+        elif provider == "openrouter":
+            self.client = OpenRouterClient()
+        elif provider == "hosted":
+            self.client = HostedClient()
+        else:
+            self.client = OllamaClient(profile="voice" if provider == "hybrid" else "standard")
         self.sales_phrases = sales_phrases
 
     def generate(self, action, state, history=(), customer_text="", dialogue=()):
@@ -549,15 +618,17 @@ class ResponseGenerator:
         fallback, recovered = verified_fallback(action, facts, state, history, customer_text, wording)
         text, source, error, rejected = fallback, "template", None, False
         error_detail, rejection_reasons, rejection_details = None, [], {}
-        hybrid_routing = self.provider in ("hybrid", "hosted")
+        hybrid_routing = self.provider == "hybrid" or self.provider in HOSTED_GENERATORS
+        openrouter_evidence = self.provider == "openrouter" and bool(facts)
         if self.sales_phrases:
             fixed_task = task in LIVE_FIXED_TASKS or (hybrid_routing and task == "clarify_amount")
-            deterministic = fixed_task or action == "RESPECT_REJECTION"
+            deterministic = fixed_task or action == "RESPECT_REJECTION" or openrouter_evidence
             attempt_llm = self.provider != "template" and not deterministic
             route = "deterministic_task" if deterministic else "template_configured"
         else:
             fixed_task = task in GUIDED_TASKS or task in PAUSE_PHRASES
-            deterministic = fixed_task or action in ("DISCOVER_NEEDS", "ASK_CLARIFYING_QUESTION", "RESPECT_REJECTION") or task in TASK_GUIDANCE
+            deterministic = (fixed_task or action in ("DISCOVER_NEEDS", "ASK_CLARIFYING_QUESTION", "RESPECT_REJECTION")
+                             or task in TASK_GUIDANCE or openrouter_evidence)
             attempt_llm = action != "RESPECT_REJECTION" and not fixed_task and (self.provider == "ollama" or hybrid_routing and not deterministic)
             route = "deterministic_task" if fixed_task or hybrid_routing and deterministic else "template_configured"
         reason = {REFERENCE_TASK: "published_insurer_reference", WRITTEN_QUOTES: "entered_written_quote",
@@ -630,9 +701,10 @@ class ResponseGenerator:
                     rejected = True
                     rejection_details = check
                 else:
-                    text, source = candidate, "hosted" if self.provider == "hosted" else "ollama"
+                    text, source = candidate, self.provider if self.provider in HOSTED_GENERATORS else "ollama"
                     reason = ("quote_guided_negotiation" if openings else
-                              "hosted_model_reply" if source == "hosted" else "local_model_reply")
+                              {"openrouter": "openrouter_model_reply", "hosted": "hosted_model_reply",
+                               "ollama": "local_model_reply"}[source])
             except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
                 error = type(exc).__name__
                 error_detail = str(exc)[:200]

@@ -22,7 +22,7 @@ import uuid
 
 from src.common import NEEDS, PROFILES
 from src.conversation import ConversationSession
-from src.generation import GENERATORS, HostedClient, OllamaClient
+from src.generation import GENERATORS, HostedClient, OllamaClient, OpenRouterClient
 from src.negotiation_policy import QUOTE_STRATEGY_STATE_DIM
 from src.speech import TONE_DEADLINE_SECONDS
 from src.state_products import PRODUCTS, eligible
@@ -280,7 +280,7 @@ class SessionStore:
                 self.speech_lock.release()
 
     def speak(self, identifier, turn=None, transcript_request_id=None, *, include_timing=False):
-        from src.speech import SpeechError, WindowsTTS
+        from src.speech import SpeechError, configured_tts
         from src.voice_turns import spoken_response
         record = self.get(identifier)
         with record.lock:
@@ -303,7 +303,7 @@ class SessionStore:
             with tempfile.TemporaryDirectory(dir=folder) as tmp:
                 path = Path(tmp) / "agent.wav"
                 started = time.perf_counter()
-                WindowsTTS(config["tts"]["voice"], config["tts"]["rate"]).synthesize(text, path)
+                configured_tts(config["tts"]).synthesize(text, path)
                 synthesis_ms = (time.perf_counter() - started) * 1000
                 audio = path.read_bytes()
                 return (audio, synthesis_ms) if include_timing else audio
@@ -314,18 +314,25 @@ class SessionStore:
 
 
 def runtime_status():
+    from src.speech import SpeechError, configured_tts
+
     config, output, checkpoint, nlp_path = voice_artifacts()
     checkpoints = {backend: voice_artifacts(backend=backend)[2].relative_to(ROOT).as_posix() for backend in ("nb", "transformer")}
     asr_ready = (ROOT / config["asr"]["model_path"] / "am/final.mdl").is_file()
     recognizer_available = importlib.util.find_spec("vosk") is not None
     quote_checkpoint = os.environ.get("INSURANCE_QUOTE_PPO_CHECKPOINT")
+    try:
+        configured_tts(config["tts"])
+        tts_available = True
+    except SpeechError:
+        tts_available = False
     return {"ppo_ready": (ROOT / "results/checkpoints/ppo.npz").is_file(),
              "quote_negotiation": {"configured": bool(quote_checkpoint),
                                    "checkpoint_present": bool(quote_checkpoint and (ROOT / quote_checkpoint).is_file()),
                                    "policy_state_dim": QUOTE_STRATEGY_STATE_DIM},
             "understanding": understanding_status(),
             "voice": {"ppo_ready": checkpoint.is_file(), "nlp_ready": nlp_path.is_file(),
-                      "asr_ready": asr_ready and recognizer_available, "tts_available": os.name == "nt",
+                      "asr_ready": asr_ready and recognizer_available, "tts_available": tts_available,
                       "checkpoint": checkpoint.relative_to(ROOT).as_posix(),
                       "checkpoints": checkpoints,
                       "results_dir": output.relative_to(ROOT).as_posix(),
@@ -421,8 +428,8 @@ def start_local_ollama(*, cpu_only=False):
 class DemoServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, address):
-        super().__init__(address, DemoHandler)
+    def __init__(self, address, handler=None):
+        super().__init__(address, handler or DemoHandler)
         self.store = SessionStore()
 
 
@@ -497,7 +504,8 @@ class DemoHandler(BaseHTTPRequestHandler):
             if method == "GET":
                 parts = path.strip("/").split("/")
                 if path == "/api/status":
-                    self.send_content(200, {"ollama": model_status(), "hosted": HostedClient().status(), **runtime_status(),
+                    self.send_content(200, {"ollama": model_status(), "hosted": HostedClient().status(),
+                                           "openrouter": OpenRouterClient().status(), **runtime_status(),
                                            "profiles": PROFILES, "needs": NEEDS, "max_message": MAX_MESSAGE})
                 elif path == "/api/products":
                     query = parse_qs(parsed.query)

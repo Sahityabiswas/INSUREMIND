@@ -1,0 +1,5 @@
+numpy>=1.26
+gymnasium>=0.29
+pyyaml>=6.0
+vosk==0.3.45
+text2num>=3,<4

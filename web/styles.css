@@ -63,6 +63,9 @@ legend{font-size:11px;font-weight:600;color:#59665e;margin-bottom:9px;padding:0}
 .segmented button{display:flex;align-items:center;justify-content:center;gap:6px;flex:1;min-width:0;font-size:11px;border-radius:3px;color:#768279;padding:0 5px;white-space:nowrap}
 .segmented button svg{width:14px;height:14px}
 .segmented button.selected{background:#fff;color:var(--green);box-shadow:0 1px 3px #17382013;font-weight:600}
+#generator-control{height:auto;flex-wrap:wrap}
+#generator-control button{flex:1 0 auto;min-height:30px;padding:0 7px}
+#openrouter-status{display:block;margin-top:7px;font-size:11px;color:var(--muted);overflow-wrap:anywhere}
 .apply-profile{width:100%;background:#e8f1ec;color:var(--green);margin-top:-4px}
 .apply-profile:hover:not(:disabled){background:#d9eadd}
 .scenario-section{border-top:1px solid var(--line);margin-top:23px;padding-top:21px}

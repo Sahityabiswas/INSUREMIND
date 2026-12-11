@@ -241,6 +241,29 @@ $env:OLLAMA_API_KEY = Read-Host "Ollama Cloud API key" -MaskInput
 The Ollama key is sent to `https://ollama.com/api/chat`. The configured model can be changed with
 `INSURANCE_HOSTED_MODEL`. Clear `INSURANCE_HOSTED_URL` when switching from a custom endpoint.
 
+### OpenRouter wording
+
+Select **OpenRouter** under **Response engine** and apply the profile. This option uses
+`nvidia/nemotron-3.5-lightning:free` for both text and voice conversations. Set
+`OPENROUTER_API_KEY` on the backend or store the key in the git-ignored
+`.runtime/openrouter-api-key` file. The browser status shows the configuration state and model name.
+
+```powershell
+$env:OPENROUTER_API_KEY = Read-Host "OpenRouter API key" -MaskInput
+& '..\term_project\Scripts\python.exe' demo_server.py --port 8797 --no-start-ollama
+```
+
+The free model receives generic dialogue instructions or approved quote-opening choices. Buyer
+messages, dialogue history, audio and quote figures stay local on this route. The response engine
+checks plain-text replies locally and uses verified wording if the service is unavailable or returns
+an invalid answer. The CLI uses the same option with `chat.py --generator openrouter`,
+`voice.py --generator openrouter` or `run_llm.py --generator openrouter`.
+[OpenRouter model card and data notice](https://openrouter.ai/nvidia/nemotron-3.5-lightning:free)
+
+### Hosted phone demo
+
+Use the [Render deployment configuration](docs/render_deployment.md) for a phone demo that runs independently of the local computer. The hosted app serves the current interface and protects all API routes with a phone pairing key. OpenRouter credentials are supplied through the hosting service's private environment.
+
 ### Mobile testing
 
 The [GitHub Pages interface](https://sahityabiswas.github.io/INSUREMIND/) connects to the Windows demo through
@@ -432,7 +455,7 @@ A quote that exceeds either firm limit or lacks a required deductible cannot adv
 sandbox application.
 
 On an open price objection, PPO picks from permitted actions. The reply renderer binds premiums
-and deductibles to the quote that supplied them. **Hybrid**, **Local LLM**, and **Hosted API**
+and deductibles to the quote that supplied them. **Hybrid**, **Local LLM**, **Hosted API**, and **OpenRouter**
 can pick a brief approved opening for that action. This phrasing request contains generic
 choices and a concern label. Quote amounts, buyer messages and transcripts stay in the
 reply renderer for this step. A missing provider or invalid choice leaves the verified reply

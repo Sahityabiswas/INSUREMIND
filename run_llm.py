@@ -61,10 +61,11 @@ def main():
     parser.add_argument("--budget", choices=["low", "mid", "high", "unknown"], default="mid")
     parser.add_argument("--debug", action="store_true")
     parser.add_argument("--voice", action="store_true", help="Launch the trained core voice client instead of text chat")
-    parser.add_argument("--generator", choices=["ollama", "hybrid", "hosted"], help="Voice defaults to hybrid; text defaults to ollama")
+    parser.add_argument("--generator", choices=["ollama", "hybrid", "hosted", "openrouter"],
+                        help="Voice defaults to hybrid; text defaults to ollama")
     args = parser.parse_args()
     provider = args.generator or ("hybrid" if args.voice else "ollama")
-    if provider != "hosted":
+    if provider in ("ollama", "hybrid"):
         prepare_ollama(args, parser)
     command = [sys.executable, str(ROOT / ("voice.py" if args.voice else "chat.py")), "--generator", provider,
                "--age", str(args.age), "--budget", args.budget]

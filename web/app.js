@@ -2,9 +2,10 @@
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
-const hostedMobile = location.protocol === "https:" && location.hostname.endsWith(".github.io");
+const cloudMobile = Boolean($('meta[name="insuremind-cloud"]'));
+const hostedMobile = cloudMobile || (location.protocol === "https:" && location.hostname.endsWith(".github.io"));
 let mobileConnection = null;
-const state = {session: null, policy: "ppo", generator: "hybrid", pipeline: "voice", busy: false, dirty: false,
+const state = {session: null, policy: "ppo", generator: cloudMobile ? "openrouter" : "hybrid", pipeline: "voice", busy: false, dirty: false,
   pending: null, failed: null, selectedTurn: null, view: "conversation", status: null, recording: false, voiceDraft: null,
   playbackPhase: null, playbackTurn: null, playbackMetrics: new Map()};
 const scenarios = {
@@ -150,7 +151,7 @@ function updateSettings() {
   $("#buyer-subtitle").textContent = `Age ${current.age || "--"} / ${current.budget === "mid" ? "Medium" : human(current.budget)} budget`;
   if ($("#empty-profile")) $("#empty-profile").textContent = `${human(current.profile)} buyer / Age ${current.age || "--"}`;
   const active = state.session?.settings || current;
-  $("#engine-label").textContent = `${active.policy === "ppo" ? "PPO" : "Rules"} + ${{ollama: "Local LLM", hybrid: "Hybrid", hosted: "Hosted API", template: "Templates"}[active.generator]}`;
+  $("#engine-label").textContent = `${active.policy === "ppo" ? "PPO" : "Rules"} + ${{ollama: "Local LLM", hybrid: "Hybrid", hosted: "Hosted API", openrouter: "OpenRouter", template: "Templates"}[active.generator]}`;
   if (state.status) renderModelStatus(current.generator);
   $("#pipeline-label").textContent = active.pipeline === "voice" ? "VOICE-TRAINED AGENT" : "TEXT-TRAINED AGENT";
   $("#checkpoint-name").textContent = `${active.pipeline === "voice" ? "Voice-trained" : "Text-trained"} ${active.policy === "ppo" ? "PPO" : "rule baseline"}`;
@@ -264,10 +265,12 @@ async function newSession() {
 }
 
 function sourceName(response) {
-  if (response.negotiation_phrasing === "verified_opening") return "Quote-guided reply · LLM opening";
+  if (response.negotiation_phrasing === "verified_opening") return response.source === "openrouter" ?
+    "Quote-guided reply · OpenRouter opening" : "Quote-guided reply · LLM opening";
   if (response.negotiation_phrasing === "verified_reply_only") return "Quote-guided reply";
   if (response.source === "ollama") return "Local LLM";
   if (response.source === "hosted") return "Hosted LLM";
+  if (response.source === "openrouter") return "OpenRouter LLM";
   if (response.generation_reason === "published_insurer_reference") return "Insurer reference";
   if (response.generation_reason === "entered_written_quote") return "Entered written quote";
   if (response.generation_reason === "quote_guided_negotiation") return "Quote-guided negotiation";
@@ -1183,9 +1186,10 @@ function renderModelStatus(generator) {
   let available = ready;
   let caption = ready ? loaded === false ? "Local model installed" : "Local model ready" : online ? "Model missing" : "Local model offline";
   let modelName = model;
-  if (generator === "hosted") {
-    const hosted = state.status.hosted;
-    const provider = hosted?.provider === "ollama-cloud" ? "Ollama Cloud" : "Hosted API";
+  if (generator === "hosted" || generator === "openrouter") {
+    const hosted = state.status[generator];
+    const provider = generator === "openrouter" ? "OpenRouter" :
+      hosted?.provider === "ollama-cloud" ? "Ollama Cloud" : "Hosted API";
     available = Boolean(hosted?.configured);
     modelName = hosted?.model || "";
     const details = {hosted_key_missing: "needs a key", hosted_model_missing: "needs a model",
@@ -1195,6 +1199,9 @@ function renderModelStatus(generator) {
   $("#model-status").className = `connection ${available ? "" : "offline"}`;
   $("#model-status").replaceChildren(element("span", "status-dot"), element("span", "", caption));
   $("#model-status").title = modelName;
+  const routerStatus = $("#openrouter-status");
+  routerStatus.hidden = generator !== "openrouter";
+  if (!routerStatus.hidden) routerStatus.textContent = [caption, modelName].filter(Boolean).join(" · ");
 }
 async function refreshStatus() {
   try {
@@ -1228,7 +1235,7 @@ function exportConversation() {
 
 setupTermFields("#quote-term-fields", true);
 setupTermFields("#existing-term-fields", false);
-if (hostedMobile) $("[data-view='advisor'].nav-button").hidden = true;
+if (hostedMobile && !cloudMobile) $("[data-view='advisor'].nav-button").hidden = true;
 $("#sandbox-quote-request").onclick = event => updateSandbox("sandbox-quotes", {}, event.currentTarget);
 $("#sandbox-application-form").onchange = event => {
   if (event.target.name !== "consent") return;
@@ -1343,7 +1350,7 @@ function privateMobileLink(value) {
     const url = new URL(value);
     if (url.origin !== location.origin || url.pathname.replace(/\/$/, "") !== location.pathname.replace(/\/$/, "")) return null;
     const params = new URLSearchParams(url.hash.slice(1));
-    const backend = params.get("backend"), key = params.get("key");
+    const backend = params.get("backend") || (cloudMobile ? location.origin : null), key = params.get("key");
     return backend && key ? {backend, key} : null;
   } catch (_) {return null;}
 }
@@ -1355,9 +1362,11 @@ function parseMobileConnection(backend, key) {
   if (link) {backend = clean(link.backend); key = clean(link.key);}
   let url;
   try {url = new URL(backend);} catch (_) {throw new Error("Paste your private mobile link, or enter the HTTPS backend URL.");}
-  if (url.protocol !== "https:" || !/^[a-z0-9-]+\.trycloudflare\.com$/.test(url.hostname) ||
-      url.pathname !== "/" || url.port || url.username || url.password || url.search || url.hash) {
-    throw new Error("Enter the HTTPS tunnel URL from your private mobile link.");
+  const approved = cloudMobile ? url.origin === location.origin :
+    url.protocol === "https:" && /^[a-z0-9-]+\.trycloudflare\.com$/.test(url.hostname) && !url.port;
+  if (!approved || url.pathname !== "/" || url.username || url.password || url.search || url.hash) {
+    throw new Error(cloudMobile ? "Open the INSUREMIND deployment to connect." :
+      "Enter the HTTPS tunnel URL from your private mobile link.");
   }
   if (!/^[A-Za-z0-9_-]{32,128}$/.test(key)) throw new Error("Paste the full access key, or paste your private mobile link into this field.");
   return {backend: url.origin, key};
@@ -1372,7 +1381,8 @@ function initializeMobile() {
   if (location.hash) history.replaceState(null, "", location.pathname + location.search);
   let saved;
   try {saved = JSON.parse(sessionStorage.getItem(storageKey));} catch (_) {saved = null;}
-  backend.value = supplied.get("backend") || saved?.backend || "";
+  backend.value = cloudMobile ? location.origin : supplied.get("backend") || saved?.backend || "";
+  backend.readOnly = cloudMobile;
   key.value = supplied.get("key") || saved?.key || "";
   dialog.addEventListener("cancel", (event) => event.preventDefault());
   form.addEventListener("submit", async (event) => {
@@ -1391,7 +1401,9 @@ function initializeMobile() {
     } catch (problem) {
       mobileConnection = null;
       error.textContent = problem instanceof TypeError || problem instanceof SyntaxError
-        ? "Could not reach your backend. Check that its private HTTPS tunnel is running." : errorMessage(problem);
+        ? cloudMobile ? "Could not reach the hosted demo. If it was idle, give it a minute to wake." :
+          "Could not reach your backend. Check that its private HTTPS tunnel is running."
+        : errorMessage(problem);
       error.hidden = false;
     } finally {button.disabled = false; button.textContent = "Connect";}
   });

@@ -231,12 +231,43 @@ async function main() {
 
   try {
     await page.goto(url);
+    if (process.env.DEMO_CLOUD_KEY) {
+      const denied = await context.request.get(new URL("/api/status", url).href);
+      assert.equal(denied.status(), 401);
+      await page.locator("#mobile-key").fill(process.env.DEMO_CLOUD_KEY);
+      await page.locator("#mobile-connect-button").click();
+      await page.locator("[data-view='advisor'].nav-button").waitFor({state: "visible"});
+    }
     await page.waitForFunction(() => !document.querySelector("#message").disabled, null, {timeout: 245000});
     assert(await page.locator("svg.lucide").count() > 15, "Icon assets must render");
     assert(!(await page.locator("#review-transcript").isChecked()), "Voice must answer directly by default");
     assert(await page.locator("#auto-speak").isChecked(), "Voice replies must be spoken by default");
-    await screenshot("ui-desktop.png");
+    await screenshot(process.env.DEMO_OPENROUTER_ONLY === "1" ? "ui-openrouter-desktop.png" : "ui-desktop.png");
     console.log("PASS initial desktop UI and local assets");
+    if (process.env.DEMO_OPENROUTER_ONLY === "1") {
+      for (const [pipeline, viewport] of [["text", {width: 1440, height: 900}], ["voice", {width: 390, height: 844}]]) {
+        await page.setViewportSize(viewport);
+        if (pipeline === "voice") await page.locator(".mobile-panels [data-panel='buyer']").click();
+        await page.locator(`[data-pipeline='${pipeline}']`).click();
+        await page.locator("[data-policy='rule']").click();
+        await page.locator("#nlp-backend").selectOption("nb");
+        await page.locator("[data-generator='openrouter']").click();
+        assert(await page.locator("#openrouter-status").isVisible());
+        assert.match(await page.locator("#openrouter-status").textContent(), /OpenRouter configured/);
+        assert.equal(await page.locator("#model-status").getAttribute("title"), "nvidia/nemotron-3.5-lightning:free");
+        await noOverflow();
+        await apply();
+        if (pipeline === "voice") await page.locator(".mobile-panels [data-panel='chat']").click();
+        const entry = await send("I need health insurance for my family.", 30000);
+        assert.equal(entry.response.source, "openrouter");
+        assert.equal(entry.response.generation_reason, "openrouter_model_reply");
+        assert((await page.locator(".message-source").allTextContents()).includes("OpenRouter LLM"));
+        await noOverflow();
+        await reset();
+      }
+      console.log("PASS OpenRouter settings and replies in desktop text and mobile-width voice sessions");
+      return;
+    }
     if (process.env.DEMO_VOICE_TURNS_ONLY === "1") {
       await page.locator("[data-pipeline='voice']").click();
       await page.locator("[data-policy='rule']").click();

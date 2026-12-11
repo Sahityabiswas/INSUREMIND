@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -192,6 +193,33 @@ class WindowsTTS:
     def synthesize(self, text, output):
         self.synthesize_many([{"text": text, "output": str(output)}])
         return str(Path(output).resolve())
+
+
+class EspeakTTS:
+    def __init__(self):
+        self.executable = shutil.which("espeak-ng")
+        if not self.executable:
+            raise SpeechError("eSpeak NG is not installed.")
+
+    def synthesize(self, text, output):
+        if not isinstance(text, str) or not text.strip() or len(text) > 8000:
+            raise SpeechError("TTS needs 1-8000 characters of plain text")
+        path = Path(output).resolve()
+        try:
+            subprocess.run([self.executable, "-v", "en-us", "-w", str(path), "--stdin"],
+                           input=text, encoding="utf-8", capture_output=True, timeout=20, check=True)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise SpeechError("eSpeak NG could not prepare speech.") from exc
+        return str(path)
+
+
+def configured_tts(config):
+    backend = os.environ.get("INSURANCE_TTS_BACKEND", config["backend"])
+    if backend == "espeak":
+        return EspeakTTS()
+    if backend == "windows_sapi":
+        return WindowsTTS(config["voice"], config["rate"])
+    raise SpeechError("Unknown speech synthesis backend.")
 
 
 def record_microphone(path, seconds=8, device=None):

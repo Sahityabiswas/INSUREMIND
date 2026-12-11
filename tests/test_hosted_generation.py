@@ -7,13 +7,91 @@ import pytest
 
 from demo_server import SessionStore
 from src import generation
+from src.conversation import ConversationSession
+from tests.test_sandbox_sales import OPENING, QUOTE_REVIEW
 
 
 @pytest.fixture(autouse=True)
-def isolated_hosted_environment(monkeypatch):
+def isolated_hosted_environment(monkeypatch, tmp_path):
     for name in ("OPENAI_API_KEY", "OLLAMA_API_KEY", "INSURANCE_HOSTED_API_KEY", "INSURANCE_HOSTED_PROVIDER",
-                 "INSURANCE_HOSTED_URL", "INSURANCE_HOSTED_MODEL", "INSURANCE_HOSTED_TIMEOUT"):
+                 "INSURANCE_HOSTED_URL", "INSURANCE_HOSTED_MODEL", "INSURANCE_HOSTED_TIMEOUT", "OPENROUTER_API_KEY"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(generation, "OPENROUTER_KEY_FILE", tmp_path / "openrouter-api-key")
+
+
+def test_openrouter_has_its_own_model_endpoint_and_credentials(monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "other-provider-test-key")
+    monkeypatch.setenv("INSURANCE_HOSTED_URL", "https://provider.example/v1/chat/completions")
+    assert generation.OpenRouterClient().status()["issue"] == "hosted_key_missing"
+    generation.OPENROUTER_KEY_FILE.write_text("test-file-key", encoding="utf-8")
+    assert generation.OpenRouterClient().status() == {
+        "configured": True, "model": "nvidia/nemotron-3.5-lightning:free",
+        "provider": "openrouter", "issue": None,
+    }
+    monkeypatch.setenv("OPENROUTER_API_KEY", "router-test-key")
+    buyer_text = "I need health insurance for my family."
+
+    def complete(request, *, timeout):
+        assert request.full_url == "https://openrouter.ai/api/v1/chat/completions"
+        assert request.get_header("Authorization") == "Bearer router-test-key"
+        assert timeout == 20
+        body = json.loads(request.data)
+        assert body["model"] == "nvidia/nemotron-3.5-lightning:free"
+        assert "response_format" not in body
+        assert len(body["messages"]) == 2
+        assert buyer_text not in request.data.decode()
+        assert set(json.loads(body["messages"][1]["content"])) == {"strategy", "task"}
+        return io.BytesIO(json.dumps({
+            "choices": [{"finish_reason": "stop", "message": {
+                "content": "How much health cover would you like for your family?"}}],
+            "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
+        }).encode())
+
+    monkeypatch.setattr(generation, "open_hosted", complete)
+    store = SessionStore()
+    session = store.create({"generator": "openrouter", "nlp_backend": "nb"})
+    result = store.reply(session["id"], {"message": buyer_text, "request_id": "w1"})["response"]
+    assert result["source"] == "openrouter" and result["generation_reason"] == "openrouter_model_reply"
+    assert result["validation"]["ok"] and result["llm_metrics"]["total_tokens"] == 30
+    assert "router-test-key" not in json.dumps(result)
+
+
+def test_openrouter_quote_opening_keeps_the_evidence_and_dialogue_local(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "router-test-key")
+    calls = []
+
+    def complete(request, *, timeout):
+        assert timeout == 2
+        body = json.loads(request.data)
+        assert len(body["messages"]) == 2
+        context = json.loads(body["messages"][1]["content"])
+        assert set(context) == {"approved_openings", "concern"}
+        assert context["concern"] == "deductible"
+        assert OPENING not in request.data.decode() and "2000" not in request.data.decode()
+        calls.append(context)
+        return io.BytesIO(json.dumps({"choices": [{"finish_reason": "stop", "message": {"content": "0"}}]}).encode())
+
+    monkeypatch.setattr(generation, "open_hosted", complete)
+    session = ConversationSession("rule", "openrouter", nlp_backend="nb", strategic_negotiation=True)
+    assert session.reply(OPENING)["generation_route"] == "deterministic_task"
+    session.sandbox.request_quotes(session.advisor_context())
+    assert session.reply(QUOTE_REVIEW)["source"] == "template"
+    result = session.reply("The monthly payment worries me and I am worried about a high deductible.")
+    assert len(calls) == 1
+    assert result["decision_source"] == "negotiation_rules"
+    assert result["asked_question"] == "deductible_limit"
+    assert result["source"] == "openrouter" and result["negotiation_phrasing"] == "verified_opening"
+    assert result["validation"]["ok"]
+
+
+def test_openrouter_rejects_unverified_price_claims(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "router-test-key")
+    body = {"choices": [{"finish_reason": "stop", "message": {"content": "Your premium is 500 rupees."}}]}
+    monkeypatch.setattr(generation, "open_hosted", lambda *args, **kwargs: io.BytesIO(json.dumps(body).encode()))
+    engine = generation.ResponseGenerator("openrouter", sales_phrases=True)
+    result = engine.generate("DISCOVER_NEEDS", {})
+    assert result["generation_route"] == "llm_fallback"
+    assert result["generation_reason"] == "reply_rejected" and result["validation"]["ok"]
 
 
 def test_hosted_buyer_conversation_checks_replies_and_keeps_fixed_turns_local(monkeypatch):
