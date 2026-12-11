@@ -236,10 +236,11 @@ async function main() {
       assert.equal(denied.status(), 401);
       await page.locator("#mobile-key").fill(process.env.DEMO_CLOUD_KEY);
       await page.locator("#mobile-connect-button").click();
+      await page.locator("#mobile-connect-dialog").waitFor({state: "hidden", timeout: 45000});
       await page.locator("[data-view='advisor'].nav-button").waitFor({state: "visible"});
     }
-    await page.waitForFunction(() => !document.querySelector("#message").disabled, null, {timeout: 245000});
-    assert(await page.locator("svg.lucide").count() > 15, "Icon assets must render");
+    await page.waitForFunction(() => state.session && !document.querySelector("#message").disabled, null, {timeout: 90000});
+    await page.waitForFunction(() => document.querySelectorAll("svg.lucide").length > 15, null, {timeout: 30000});
     assert(!(await page.locator("#review-transcript").isChecked()), "Voice must answer directly by default");
     assert(await page.locator("#auto-speak").isChecked(), "Voice replies must be spoken by default");
     await screenshot(process.env.DEMO_OPENROUTER_ONLY === "1" ? "ui-openrouter-desktop.png" : "ui-desktop.png");

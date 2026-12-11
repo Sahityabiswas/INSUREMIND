@@ -24,3 +24,7 @@ recordings, set `INSUREMIND_OPENROUTER_SPEECH=1` to send reply text to a free sp
 `INSUREMIND_OPENROUTER_TRANSCRIPTION=1` to send audio only when transcript review is selected and
 Vosk cannot produce a reliable transcript. Review recorded content and quote details before enabling
 either setting on a shared service. The paired status endpoint shows both settings.
+
+Fish Transcribe 2 Pro was listed at zero model price, and OpenRouter returned a minimum account
+balance of $0.50 for the transcription request on the project account. Vosk provides transcription
+for the free deployment.
