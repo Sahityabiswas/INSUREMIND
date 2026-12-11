@@ -19,4 +19,6 @@ The Docker build copies an allowlist of application files and inference assets. 
 
 Open the HTTPS service URL and enter the phone pairing key in the app. The browser can also accept a private link in the form `https://<service>.onrender.com/#key=<phone-pairing-key>`. That link uses the mobile key. OpenRouter's provider credential stays in the service's environment.
 
+The reply label shows when OpenRouter contributed wording. The backend supplies the verified question or quote details and can still answer if the free model is unavailable. For each turn, the trace shows whether the model was called and why the reply used verified wording alone.
+
 Free web services sleep after 15 minutes without traffic. Opening the app wakes it, which can take about a minute. Active conversation sessions are in memory and need to be recreated after a restart. [Render free web services](https://render.com/docs/free#free-web-services)

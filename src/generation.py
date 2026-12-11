@@ -244,7 +244,7 @@ class HostedClient:
 
 
 class OpenRouterClient(HostedClient):
-    """Use the free Nemotron endpoint with only generic wording inputs."""
+    """Generate a conversational lead-in from a generic decision label."""
 
     def __init__(self):
         self.endpoint = OPENROUTER_CHAT_URL
@@ -267,17 +267,19 @@ class OpenRouterClient(HostedClient):
         if not self._key:
             raise HostedModelError("hosted_key_missing", "Set the OpenRouter API key on the INSUREMIND backend.")
         strategy = payload["strategy"]
-        openings = payload.get("negotiation_openings")
-        if openings:
-            system = "Choose the most natural approved acknowledgment. Reply with only its option ID."
-            context = {"approved_openings": openings, "concern": payload.get("concern")}
-        else:
-            system = (LIVE_WORDING + " Write one or two short sentences for the assigned generic task. "
-                      "Include no figures, personal details, or product claims. Return plain text only.")
-            context = {"strategy": strategy, "task": payload["task"]}
+        system = (
+            "Write one short, natural sentence for an insurance adviser to say before a verified reply. "
+            "Explain why the upcoming step helps, or briefly acknowledge a concern when one is provided. "
+            "The next question or policy details will be supplied separately. "
+            "Do not ask anything, give advice, invent any buyer detail, recite a policy fact, give figures, "
+            "promise any outcome, announce agreement, or try to close a sale. Return only the sentence."
+        )
+        context = {"strategy": strategy, "step": payload["step"]}
+        if payload.get("concern"):
+            context["concern"] = payload["concern"]
         body = {"model": self.model, "messages": [{"role": "system", "content": system},
                 {"role": "user", "content": json.dumps(context)}], "stream": False,
-                "max_completion_tokens": 120, "temperature": 0.2, "reasoning": {"effort": "none"}}
+                "max_completion_tokens": 96, "temperature": 0.55, "reasoning": {"effort": "none"}}
         data = self.send(body)
         try:
             choice = data["choices"][0]
@@ -579,6 +581,49 @@ def negotiation_openings(state, history):
             if not any(reply.startswith(line) for reply in history)}
 
 
+OPENROUTER_STEPS = {
+    "initial_discovery": "establish the buyer's coverage goal",
+    "clarify_amount": "distinguish desired cover from the premium budget",
+    "budget_ceiling": "use or clarify the buyer's premium limit before comparing",
+    "keep_cover": "keep the coverage goal in place while checking affordability",
+    "clarify_price_priority": "weigh keeping cover against reducing the premium",
+    "compare_external_offer": "compare a competing offer using written terms",
+    "compare_lower_cover": "compare trade-offs if the buyer chooses lower cover",
+    "explain_payment": "explain why an exact premium needs a written quote",
+    REFERENCE_TASK: "review a published insurer reference",
+    WRITTEN_QUOTES: "review written quote details",
+    SALES_TASK: "review the next step in the insurance simulation",
+}
+
+
+def openrouter_step(action, state):
+    task = state.get("dialogue_task")
+    if task == STRATEGY_TASK:
+        step = state["quote_strategy"]["move"]
+    else:
+        step = task or state.get("buyer_question") or action
+    concern = state.get("sales_focus")
+    return {"step": OPENROUTER_STEPS.get(step, step.replace("_", " ").lower()),
+            "concern": concern if concern in NEGOTIATION_OPENINGS else None}
+
+
+def check_openrouter_framing(text, verified_reply, history, customer_text):
+    if (not re.fullmatch(r"[\w\s,'’–-]+[.!]", text) or len(text.split()) > 24
+            or re.search(r"[\d\n\r]", text)
+            or re.search(
+                r"\b(?:approved|guarantee\w*|enrol\w*|purchased?|eligible|cheapest|best|"
+                r"rupees?|lakhs?|crores?|percent|inr|you (?:are |have |already )(?:covered|insured)|"
+                r"(?:your|this|the) (?:policy|plan|quote) (?:covers?|includes?|excludes?|offers?|will)|"
+                r"(?:you|we) (?:already |currently )?have .*?\b(?:policy|plan|cover|coverage|insurance)|"
+                r"(?:will|can) (?:beat|match|discount|save)|you(?: will|['’]ll) (?:pay|save|qualify))\b",
+                text, re.I)
+            or not validate_response(text, [], customer_text=customer_text, live=True)["ok"]):
+        return "unverified_openrouter_wording"
+    if any(reply.casefold().startswith(text.casefold()) for reply in (verified_reply, *history)):
+        return "repeated_response"
+    return None
+
+
 class ResponseGenerator:
     def __init__(self, provider="template", client=None, *, sales_phrases=False):
         if provider not in GENERATORS:
@@ -619,16 +664,17 @@ class ResponseGenerator:
         text, source, error, rejected = fallback, "template", None, False
         error_detail, rejection_reasons, rejection_details = None, [], {}
         hybrid_routing = self.provider == "hybrid" or self.provider in HOSTED_GENERATORS
-        openrouter_evidence = self.provider == "openrouter" and bool(facts)
+        openrouter = self.provider == "openrouter"
+        openrouter_framing = openrouter and action != "RESPECT_REJECTION" and task not in PAUSE_PHRASES
         if self.sales_phrases:
             fixed_task = task in LIVE_FIXED_TASKS or (hybrid_routing and task == "clarify_amount")
-            deterministic = fixed_task or action == "RESPECT_REJECTION" or openrouter_evidence
+            deterministic = fixed_task or action == "RESPECT_REJECTION"
             attempt_llm = self.provider != "template" and not deterministic
             route = "deterministic_task" if deterministic else "template_configured"
         else:
             fixed_task = task in GUIDED_TASKS or task in PAUSE_PHRASES
             deterministic = (fixed_task or action in ("DISCOVER_NEEDS", "ASK_CLARIFYING_QUESTION", "RESPECT_REJECTION")
-                             or task in TASK_GUIDANCE or openrouter_evidence)
+                             or task in TASK_GUIDANCE)
             attempt_llm = action != "RESPECT_REJECTION" and not fixed_task and (self.provider == "ollama" or hybrid_routing and not deterministic)
             route = "deterministic_task" if fixed_task or hybrid_routing and deterministic else "template_configured"
         reason = {REFERENCE_TASK: "published_insurer_reference", WRITTEN_QUOTES: "entered_written_quote",
@@ -636,16 +682,19 @@ class ResponseGenerator:
             task, "structured_buyer_step" if route == "deterministic_task" else "template_mode")
         llm_start, llm_seconds, metrics = None, 0.0, {}
         openings = (negotiation_openings(state, history)
-                    if self.sales_phrases and task == STRATEGY_TASK and self.provider != "template" and not recovered
+                    if self.sales_phrases and task == STRATEGY_TASK and self.provider not in ("template", "openrouter") and not recovered
                     else {})
-        attempt_llm = attempt_llm or bool(openings)
+        attempt_llm = openrouter_framing if openrouter else attempt_llm or bool(openings)
         if attempt_llm:
             llm_start = time.perf_counter()
             route = "llm"
             prompt_facts = facts
             client = self.client
             model_text, model_dialogue = customer_text, dialogue
-            if openings:
+            if openrouter_framing:
+                system, details = "", openrouter_step(action, state)
+                prompt_facts, model_text, model_dialogue = [], "", ()
+            elif openings:
                 prompt_facts = []
                 system = "Choose the most natural approved acknowledgment. Return its choice ID in the JSON text field."
                 details = {"negotiation_openings": openings, "concern": state.get("sales_focus"), "phrasing_only": True}
@@ -656,12 +705,12 @@ class ResponseGenerator:
             elif hybrid_routing or self.sales_phrases:
                 fields = QUESTION_FACT_FIELDS.get(state.get("buyer_question"), COMPACT_FACT_FIELDS)
                 prompt_facts = [{key: fact[key] for key in fields} for fact in facts[:2]]
-            if self.sales_phrases and not openings:
+            if self.sales_phrases and not openings and not openrouter_framing:
                 guidance, context = live_prompt(action, state, prompt_facts)
                 system, details = LIVE_SYSTEM, {"task": guidance, "context": context, "phrasing_only": True}
                 if wording and task is None and not state.get("buyer_question"):
                     details["wording_example"] = wording[0]
-            elif not openings:
+            elif not openings and not openrouter_framing:
                 system = (
                     "You are the insurance adviser, not the buyer. Answer the buyer in one or two short sentences. "
                     "Never repeat their request as your own need; say you/your for the buyer and I only for your help or limitations. "
@@ -686,7 +735,12 @@ class ResponseGenerator:
                     if selected is None:
                         rejection_reasons.append("unknown_negotiation_opening")
                     candidate = f"{selected} {fallback}" if selected else fallback
-                check = validate_response(candidate, facts if openings else prompt_facts, history, customer_text, task,
+                if openrouter_framing:
+                    issue = check_openrouter_framing(candidate, fallback, history, customer_text)
+                    if issue:
+                        rejection_reasons.append(issue)
+                    candidate = f"{candidate} {fallback}"
+                check = validate_response(candidate, facts if openings or openrouter_framing else prompt_facts, history, customer_text, task,
                                           state.get("amount_context", {}).get("value"), live=self.sales_phrases)
                 if result.get("strategy") != strategy:
                     rejection_reasons.append("strategy_mismatch")
@@ -721,11 +775,12 @@ class ResponseGenerator:
                  "generation_route": route, "generation_reason": reason, "llm_attempted": attempt_llm,
                  **({"negotiation_phrasing": "verified_opening" if source != "template" else "verified_reply_only"}
                     if openings else {}),
+                 **({"openrouter_framing": True} if openrouter_framing and source == "openrouter" else {}),
                 **({"sales_scenario": scenario} if scenario else {}),
                 "llm_seconds": llm_seconds, "llm_metrics": metrics,
                 "source": source, "llm_error": error, "llm_rejected": rejected,
                 "llm_error_detail": error_detail, "llm_rejection_reasons": list(dict.fromkeys(rejection_reasons)),
                 "llm_rejection_details": rejection_details,
-                "fallback_rephrased": recovered if source == "template" else False,
+                 "fallback_rephrased": recovered if source == "template" or openrouter_framing else False,
                 "validation": validate_response(text, facts, history, customer_text, task,
                                                 state.get("amount_context", {}).get("value"), live=self.sales_phrases)}

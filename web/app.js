@@ -265,11 +265,11 @@ async function newSession() {
 }
 
 function sourceName(response) {
-  if (response.negotiation_phrasing === "verified_opening") return response.source === "openrouter" ?
-    "Quote-guided reply · OpenRouter opening" : "Quote-guided reply · LLM opening";
+  if (response.negotiation_phrasing === "verified_opening") return "Quote-guided reply · LLM opening";
   if (response.negotiation_phrasing === "verified_reply_only") return "Quote-guided reply";
   if (response.source === "ollama") return "Local LLM";
   if (response.source === "hosted") return "Hosted LLM";
+  if (response.openrouter_framing) return "OpenRouter wording · verified reply";
   if (response.source === "openrouter") return "OpenRouter LLM";
   if (response.generation_reason === "published_insurer_reference") return "Insurer reference";
   if (response.generation_reason === "entered_written_quote") return "Entered written quote";
@@ -277,6 +277,7 @@ function sourceName(response) {
   if (response.generation_reason === "sandbox_sales_workflow") return "Sandbox sales workflow";
   if (response.action === "RESPECT_REJECTION") return "Safety template";
   if (response.generation_reason === "hosted_credits_required") return "Template fallback · cloud credits required";
+  if (response.generation_reason === "hosted_rate_limited") return "Template fallback · model rate limit";
   if (response.generation_route === "llm_fallback" || response.llm_error || response.llm_rejected) return "Template fallback";
   if (response.generation_route === "deterministic_task") return "Deterministic reply";
   return "Template";

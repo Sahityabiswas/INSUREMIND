@@ -40,10 +40,10 @@ def test_openrouter_has_its_own_model_endpoint_and_credentials(monkeypatch):
         assert "response_format" not in body
         assert len(body["messages"]) == 2
         assert buyer_text not in request.data.decode()
-        assert set(json.loads(body["messages"][1]["content"])) == {"strategy", "task"}
+        assert set(json.loads(body["messages"][1]["content"])) == {"strategy", "step"}
         return io.BytesIO(json.dumps({
             "choices": [{"finish_reason": "stop", "message": {
-                "content": "How much health cover would you like for your family?"}}],
+                "content": "Starting with your coverage goal makes the comparison easier."}}],
             "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30},
         }).encode())
 
@@ -52,46 +52,83 @@ def test_openrouter_has_its_own_model_endpoint_and_credentials(monkeypatch):
     session = store.create({"generator": "openrouter", "nlp_backend": "nb"})
     result = store.reply(session["id"], {"message": buyer_text, "request_id": "w1"})["response"]
     assert result["source"] == "openrouter" and result["generation_reason"] == "openrouter_model_reply"
-    assert result["validation"]["ok"] and result["llm_metrics"]["total_tokens"] == 30
+    assert result["openrouter_framing"] and result["validation"]["ok"] and result["llm_metrics"]["total_tokens"] == 30
+    assert result["text"].startswith("Starting with your coverage goal makes the comparison easier.")
     assert "router-test-key" not in json.dumps(result)
 
 
-def test_openrouter_quote_opening_keeps_the_evidence_and_dialogue_local(monkeypatch):
+def test_openrouter_stays_active_through_quote_review_and_negotiation(monkeypatch):
     monkeypatch.setenv("OPENROUTER_API_KEY", "router-test-key")
     calls = []
+    wording = iter((
+        "Knowing your priorities helps narrow the options.",
+        "It helps to review each quote using the same criteria.",
+        "Considering what you might pay out of pocket makes the comparison clearer.",
+    ))
 
     def complete(request, *, timeout):
-        assert timeout == 2
+        assert timeout == 20
         body = json.loads(request.data)
         assert len(body["messages"]) == 2
         context = json.loads(body["messages"][1]["content"])
-        assert set(context) == {"approved_openings", "concern"}
-        assert context["concern"] == "deductible"
-        assert OPENING not in request.data.decode() and "2000" not in request.data.decode()
+        assert set(context) <= {"strategy", "step", "concern"}
+        for private in (OPENING, QUOTE_REVIEW, "2000", "The monthly payment worries me"):
+            assert private not in request.data.decode()
         calls.append(context)
-        return io.BytesIO(json.dumps({"choices": [{"finish_reason": "stop", "message": {"content": "0"}}]}).encode())
+        return io.BytesIO(json.dumps({"choices": [{"finish_reason": "stop",
+                                                    "message": {"content": next(wording)}}]}).encode())
 
     monkeypatch.setattr(generation, "open_hosted", complete)
     session = ConversationSession("rule", "openrouter", nlp_backend="nb", strategic_negotiation=True)
-    assert session.reply(OPENING)["generation_route"] == "deterministic_task"
+    assert session.reply(OPENING)["source"] == "openrouter"
     session.sandbox.request_quotes(session.advisor_context())
-    assert session.reply(QUOTE_REVIEW)["source"] == "template"
+    reviewed = session.reply(QUOTE_REVIEW)
+    assert reviewed["source"] == "openrouter" and reviewed["facts"] and reviewed["validation"]["ok"]
     result = session.reply("The monthly payment worries me and I am worried about a high deductible.")
-    assert len(calls) == 1
+    assert len(calls) == 3
+    assert calls[-1]["concern"] == "deductible" and calls[-1]["step"] == "deductible limit"
     assert result["decision_source"] == "negotiation_rules"
     assert result["asked_question"] == "deductible_limit"
-    assert result["source"] == "openrouter" and result["negotiation_phrasing"] == "verified_opening"
+    assert result["source"] == "openrouter" and result["openrouter_framing"]
     assert result["validation"]["ok"]
+    assert "highest annual deductible" in result["text"]
+    pause = session.reply("I need time to think.")
+    assert not pause["llm_attempted"]
+    stop = session.reply("Please stop. I am not interested.")
+    assert stop["closed"] and not stop["llm_attempted"]
+    assert len(calls) == 3
 
 
-def test_openrouter_rejects_unverified_price_claims(monkeypatch):
+@pytest.mark.parametrize("wording", [
+    "Your premium is 500 rupees.",
+    "I see you have existing home and auto coverage.",
+    "How much would you like to spend?",
+])
+def test_openrouter_rejects_unverified_wording(monkeypatch, wording):
     monkeypatch.setenv("OPENROUTER_API_KEY", "router-test-key")
-    body = {"choices": [{"finish_reason": "stop", "message": {"content": "Your premium is 500 rupees."}}]}
+    body = {"choices": [{"finish_reason": "stop", "message": {"content": wording}}]}
     monkeypatch.setattr(generation, "open_hosted", lambda *args, **kwargs: io.BytesIO(json.dumps(body).encode()))
     engine = generation.ResponseGenerator("openrouter", sales_phrases=True)
     result = engine.generate("DISCOVER_NEEDS", {})
     assert result["generation_route"] == "llm_fallback"
     assert result["generation_reason"] == "reply_rejected" and result["validation"]["ok"]
+    assert "unverified_openrouter_wording" in result["llm_rejection_reasons"]
+    assert wording not in result["text"]
+
+
+def test_openrouter_rate_limit_leaves_verified_budget_step_available(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "router-test-key")
+
+    def rate_limited(request, *, timeout):
+        raise HTTPError(request.full_url, 429, "Too Many Requests", {}, io.BytesIO())
+
+    monkeypatch.setattr(generation, "open_hosted", rate_limited)
+    result = generation.ResponseGenerator("openrouter", sales_phrases=True).generate(
+        "ASK_CLARIFYING_QUESTION", {"dialogue_task": "budget_ceiling",
+                                   "premium_budget": {"value": 1500, "period": "unknown"}})
+    assert result["llm_attempted"] and result["generation_route"] == "llm_fallback"
+    assert result["generation_reason"] == "hosted_rate_limited"
+    assert "monthly or annual" in result["text"] and result["validation"]["ok"]
 
 
 def test_hosted_buyer_conversation_checks_replies_and_keeps_fixed_turns_local(monkeypatch):

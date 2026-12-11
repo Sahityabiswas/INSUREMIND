@@ -151,7 +151,7 @@ The **Policy** setting selects rules or PPO. The **Response engine** setting cho
 | Hybrid | Uses local Ollama for eligible wording and planned deterministic routes for structured turns. |
 | Local LLM | Uses local Ollama for eligible wording. The demo's default local model name is `llama3.2:3b`, configurable through `INSURANCE_LLM_MODEL`. |
 | Hosted API | Uses the server's configured HTTPS provider for eligible wording. The code defaults to `gpt-5.4-mini` for its built-in OpenAI configuration and `gemma4` when configured for Ollama Cloud. The model names are configurable. |
-| OpenRouter | Uses NVIDIA `nvidia/nemotron-3.5-lightning:free` for generic wording and approved quote openings. Buyer messages, dialogue history, audio and quote figures stay on the backend. |
+| OpenRouter | Uses NVIDIA `nvidia/nemotron-3.5-lightning:free` to write a short conversational sentence for each active step. The backend attaches the verified answer and keeps buyer messages, dialogue history, audio, and quote figures private. |
 
 Gemma and Llama are existing LLMs that the project calls at inference time for response wording. Server-side model settings and provider credentials are handled through environment variables or local configuration. [Provider implementation](../src/generation.py) · [LLM configuration](../README.md#hosted-api-replies) · [Ollama chat API](https://docs.ollama.com/api/chat)
 

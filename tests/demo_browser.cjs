@@ -261,7 +261,10 @@ async function main() {
         const entry = await send("I need health insurance for my family.", 30000);
         assert.equal(entry.response.source, "openrouter");
         assert.equal(entry.response.generation_reason, "openrouter_model_reply");
-        assert((await page.locator(".message-source").allTextContents()).includes("OpenRouter LLM"));
+        assert((await page.locator(".message-source").allTextContents()).includes("OpenRouter wording · verified reply"));
+        const budgetTurn = await send("My premium budget is 1500 rupees per month.", 30000);
+        assert.equal(budgetTurn.response.source, "openrouter");
+        assert(budgetTurn.response.openrouter_framing && budgetTurn.response.validation.ok);
         await noOverflow();
         await reset();
       }

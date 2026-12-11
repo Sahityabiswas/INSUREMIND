@@ -253,10 +253,12 @@ $env:OPENROUTER_API_KEY = Read-Host "OpenRouter API key" -MaskInput
 & '..\term_project\Scripts\python.exe' demo_server.py --port 8797 --no-start-ollama
 ```
 
-The free model receives generic dialogue instructions or approved quote-opening choices. Buyer
-messages, dialogue history, audio and quote figures stay local on this route. The response engine
-checks plain-text replies locally and uses verified wording if the service is unavailable or returns
-an invalid answer. The CLI uses the same option with `chat.py --generator openrouter`,
+The free model receives a generic label for the app's next step and writes a short conversational
+sentence. The backend attaches the verified reply, including any next question, quote figures, and
+policy terms. Buyer messages, dialogue history, audio and quote figures stay on the backend. Buyer
+pauses and requests to end the conversation use the app's standard responses. If OpenRouter is
+unavailable or the sentence fails validation, the app displays the verified reply by itself.
+The CLI uses the same option with `chat.py --generator openrouter`,
 `voice.py --generator openrouter` or `run_llm.py --generator openrouter`.
 [OpenRouter model card and data notice](https://openrouter.ai/nvidia/nemotron-3.5-lightning:free)
 
@@ -455,12 +457,10 @@ A quote that exceeds either firm limit or lacks a required deductible cannot adv
 sandbox application.
 
 On an open price objection, PPO picks from permitted actions. The reply renderer binds premiums
-and deductibles to the quote that supplied them. **Hybrid**, **Local LLM**, **Hosted API**, and **OpenRouter**
-can pick a brief approved opening for that action. This phrasing request contains generic
-choices and a concern label. Quote amounts, buyer messages and transcripts stay in the
-reply renderer for this step. A missing provider or invalid choice leaves the verified reply
-available. Direct quote questions, buyer pauses, and application confirmations use their
-documented workflow.
+and deductibles to the quote that supplied them. **Hybrid**, **Local LLM**, and **Hosted API**
+can pick a brief approved opening for that action. **OpenRouter** writes a short sentence using
+the negotiation step and a generic concern label. Quote amounts, buyer messages and transcripts
+stay in the reply renderer, which supplies the verified answer and handles workflow state.
 
 Use the verified 158-input checkpoint included with the repository. Run from the project root after
 setup. The Naive Bayes baseline and regex extractor avoid the optional transformer dependencies for
