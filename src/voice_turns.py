@@ -3,7 +3,7 @@ from difflib import SequenceMatcher
 import re
 
 from .buyer_preferences import deductible_limit
-from .dialogue_flow import spending_ceiling
+from .dialogue_flow import spending_ceiling, spending_target
 from .entities import AMOUNT, extract, numeric_value, payment_period
 
 
@@ -29,11 +29,12 @@ def word_scores(transcript):
 
 
 def clarification_prompt(check):
-    name = {"coverage": "coverage amount", "deductible_limit": "annual deductible limit"}.get(
+    name = {"coverage": "coverage amount", "deductible_limit": "annual deductible limit",
+            "premium_target": "starting budget"}.get(
         check["field"], "premium limit")
     heard = check["heard"]
     if check["issue"] == "payment_period":
-        return f"I heard {heard} for the premium limit. Is that per month or per year?"
+        return f"I heard {heard} for the {name}. Is that per month or per year?"
     if check["issue"] == "coverage_unit":
         return f"I heard {heard} for the cover. What is the full coverage amount in rupees, lakh, or crore?"
     period = {"monthly": " per month", "annual": " per year"}.get(check["period"], "")
@@ -47,10 +48,11 @@ def amount_checks(transcript, threshold=AMOUNT_CONFIDENCE, *, deductible_answer=
     amounts = extract(text)["amounts"]
     scores = word_scores(transcript)
     ceiling = spending_ceiling(text, include_span=True)
+    target = spending_target(text, include_span=True)
     deductible = deductible_limit(text, answering=deductible_answer)
     if deductible and ceiling and deductible["start"] == ceiling["start"]:
         ceiling = None
-    for special in (ceiling, deductible):
+    for special in (ceiling, deductible, target):
         if special is not None and all(item["start"] != special["start"] for item in amounts):
             amounts = sorted([*amounts, special], key=lambda item: item["start"])
     checks = []
@@ -58,15 +60,20 @@ def amount_checks(transcript, threshold=AMOUNT_CONFIDENCE, *, deductible_answer=
         field = item["kind"]
         confirmed_limit = ceiling is not None and ceiling["start"] == item["start"]
         confirmed_deductible = deductible is not None and deductible["start"] == item["start"]
-        if field != "coverage" and not (confirmed_limit or confirmed_deductible):
+        has_target = target is not None and target["start"] == item["start"]
+        if field != "coverage" and not (confirmed_limit or confirmed_deductible or has_target):
             continue
-        field = "deductible_limit" if confirmed_deductible else "premium_budget" if confirmed_limit else field
+        field = ("deductible_limit" if confirmed_deductible else "premium_budget" if confirmed_limit
+                 else "premium_target" if has_target else field)
+        recurring = field in ("premium_budget", "premium_target")
         start = item["start"]
         end = start + len(item["text"].rstrip())
         left = amounts[index - 1]["end"] if index else 0
         right = amounts[index + 1]["start"] if index + 1 < len(amounts) else len(text)
-        cadence = next((m for m in PERIOD_WORDS.finditer(text, left, right)), None) if field == "premium_budget" else None
-        period = ceiling["period"] if confirmed_limit else "unknown" if confirmed_deductible else item["period"]
+        cadence_start = end if field == "premium_target" else left
+        cadence = next(PERIOD_WORDS.finditer(text, cadence_start, right), None) if recurring else None
+        period = (ceiling["period"] if field == "premium_budget" else target["period"] if field == "premium_target"
+                  else "unknown" if confirmed_deductible else item["period"])
         low_amount = any(score < threshold for a, b, score in scores if a < end and b > start)
         low_cadence = cadence and any(score < threshold for a, b, score in scores
                                       if a < cadence.end() and b > cadence.start())
@@ -78,7 +85,7 @@ def amount_checks(transcript, threshold=AMOUNT_CONFIDENCE, *, deductible_answer=
                                          text[end:], re.I)
                 if misheard_unit:
                     end += misheard_unit.end()
-            currency = re.match(r"\s*(?:rupees?|inr)\b", text[end:]) if field == "premium_budget" else None
+            currency = re.match(r"\s*(?:rupees?|inr)\b", text[end:]) if recurring else None
             issue = "coverage_unit" if missing_unit else "amount" if low_amount else "payment_period"
             checks.append({"field": field, "issue": issue,
                            "heard": item["text"].strip(), "value": item["value"], "span": [start, end],

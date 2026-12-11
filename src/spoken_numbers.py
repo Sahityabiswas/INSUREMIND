@@ -94,3 +94,13 @@ def _format(number):
 def normalize_english_numbers(text):
     """Convert unambiguous English number phrases and leave other words intact."""
     return _NUMBER.sub(_convert, text)
+
+
+def number_phrase_at(text, start):
+    """Return a converted number and its original end offset at a known field position."""
+    match = _NUMBER.match(text, start)
+    if match:
+        value = _convert(match)
+        if value != match.group():
+            return value, match.end()
+    return None

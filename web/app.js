@@ -511,6 +511,9 @@ function renderInspector(entry) {
       const amount = cap.currency === "other" ? `${cap.value.toLocaleString()} (other currency)` : rupees.format(cap.value);
       $("#buyer-state").append(statePair("Confirmed premium limit", `${amount} / ${human(cap.period)}`));
     }
+    if (buyer.preferred_premium_budget) {
+      $("#buyer-state").append(statePair("Starting budget", advisorBudget(buyer.preferred_premium_budget)));
+    }
     if (buyer.agent_questions?.length) $("#buyer-state").append(statePair("Questions already asked", buyer.agent_questions.map(human).join(", ")));
     if (buyer.amount_context?.value != null) $("#buyer-state").append(statePair("Buyer amount", `${buyer.amount_context.value} (${human(buyer.amount_context.kind)})`));
     for (const amount of buyer.extracted_entities?.amounts || []) $("#buyer-state").append(
@@ -885,6 +888,7 @@ function renderAdvisor(data) {
   const limits = $("#advisor-buyer"), cards = $("#advisor-quotes");
   limits.replaceChildren(statePair("Coverage target", advisorMoney(buyer.coverage_target)),
     statePair("Premium limit", advisorBudget(buyer.premium_budget)));
+  if (buyer.preferred_premium_budget) limits.append(statePair("Starting budget", advisorBudget(buyer.preferred_premium_budget)));
   if (advisorHousehold(buyer.household)) limits.append(statePair("Household", advisorHousehold(buyer.household)));
   if (state.session) state.session.has_advisor_records = Boolean(quotes.length || policy || sandbox?.application);
   if (buyer.price_concerns?.length) limits.append(statePair("Buyer’s price concerns", buyer.price_concerns.map(human).join(", ")));
@@ -1053,6 +1057,7 @@ function advisorHandoffText(packet) {
   const {buyer, quotes, current_policy: policy} = packet;
   const lines = ["Family health insurance advisor handoff", "Prepared " + packet.prepared_at, "Buyer permission confirmed.", "",
     "Coverage target  " + advisorMoney(buyer.coverage_target), "Premium limit  " + advisorBudget(buyer.premium_budget)];
+  if (buyer.preferred_premium_budget) lines.push("Starting budget  " + advisorBudget(buyer.preferred_premium_budget));
   if (advisorHousehold(buyer.household)) lines.push("Household  " + advisorHousehold(buyer.household));
   if (buyer.objections.length) lines.push("Recorded concerns  " + buyer.objections.map(human).join(", "));
   if (buyer.deductible_limit) lines.push("Annual deductible limit  " + advisorBudgetLimit(buyer.deductible_limit));

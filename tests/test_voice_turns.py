@@ -44,6 +44,23 @@ def test_low_scoring_amount_survives_spoken_number_normalization():
     assert informal["field"] == "premium_budget" and informal["issue"] == "payment_period"
 
 
+def test_unclear_starting_budget_is_confirmed_as_a_preference(paths):
+    incoming, outgoing = paths
+    casual = transcript("I was thinking about fifteen hundred a month.",
+                        "I was thinking about 1500 a month.", weak=(4, 5))
+    agent = ConversationSession("rule", nlp_backend="nb")
+    voice = VoiceSession(agent, ScriptedASR(casual, transcript("Yes.")), None)
+    draft = voice.reply_audio(incoming, outgoing)
+    assert draft["clarification"]["field"] == "premium_target"
+    assert "starting budget" in draft["clarification"]["prompt"]
+    assert agent.turn == 0
+    confirmed = voice.reply_audio(incoming, outgoing, prior_review=draft)
+    response = confirmed["response"]
+    assert response["state"]["preferred_premium_budget"]["value"] == 1500
+    assert response["state"]["premium_budget"] is None
+    assert response["validation"]["ok"] and agent.turn == 1
+
+
 def test_spoken_correction_preserves_other_information_and_creates_one_turn(paths):
     first = "I need family health insurance with ten lakh cover and my budget is two thousand per month"
     normalized = "I need family health insurance with 10 lakh cover and my budget is 2000 per month"

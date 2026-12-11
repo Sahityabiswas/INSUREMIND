@@ -265,10 +265,12 @@ async function main() {
         assert.equal(entry.response.generation_reason, "openrouter_model_reply");
         assert(entry.response.openrouter_model.endsWith(":free"));
         assert((await page.locator(".message-source").allTextContents()).includes("OpenRouter wording · verified reply"));
-        const budgetTurn = await send("My premium budget is 1500 rupees per month.", 30000);
-        assert.equal(budgetTurn.response.source, "openrouter");
-        assert(budgetTurn.response.openrouter_framing && budgetTurn.response.validation.ok);
-        assert(budgetTurn.response.openrouter_model.endsWith(":free"));
+        const budgetTurn = await send("I was thinking about fifteen hundred a month. I could stretch a little if there's a good reason.", 30000);
+        assert(budgetTurn.response.validation.ok);
+        assert.equal(budgetTurn.response.state.preferred_premium_budget.value, 1500);
+        assert.equal(budgetTurn.response.state.preferred_premium_budget.period, "monthly");
+        assert.equal(budgetTurn.response.state.premium_budget, null);
+        assert.match(budgetTurn.response.text, /1,500 a month.*starting budget/);
         await noOverflow();
         await reset();
       }

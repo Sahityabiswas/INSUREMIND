@@ -2,6 +2,8 @@ import pytest
 
 from demo_server import SessionStore
 from src.conversation import ConversationSession
+from src.dialogue_flow import spending_target
+from src.generation import HostedModelError
 
 
 @pytest.mark.parametrize("policy", ["rule", "ppo"])
@@ -55,6 +57,44 @@ def test_short_price_preference_progresses_after_a_direct_terms_question():
     assert alternative["state"]["price_priority"] == "explore_lower_cover"
     assert alternative["state"]["coverage_target"] == 1_000_000
     assert [item["product_id"] for item in alternative["facts"]] == ["HLTH-10L", "HLTH-5L"]
+
+
+def test_informal_monthly_budget_stays_relevant_when_openrouter_quota_is_exhausted():
+    class ExhaustedQuota:
+        def complete(self, *_args):
+            raise HostedModelError("openrouter_quota_exhausted", "Free quota is exhausted.")
+
+    agent = ConversationSession("ppo", "openrouter", age=35, nlp_backend="nb")
+    agent.generator.client = ExhaustedQuota()
+    agent.reply("I need health insurance for my family and my work already covers me.")
+    phrases = (
+        "are you was thinking about 1500 a month i can state a little bit if there is a good reason",
+        "I was thinking about fifteen hundred a month. I could stretch a little if there’s a good reason.",
+    )
+    first, second = [agent.reply(phrase) for phrase in phrases]
+    for result in (first, second):
+        assert result["decision_reason"] == "budget_target"
+        assert result["generation_reason"] == "openrouter_quota_exhausted"
+        assert result["state"]["premium_budget"] is None
+        assert result["state"]["preferred_premium_budget"]["value"] == 1500
+        assert result["state"]["preferred_premium_budget"]["period"] == "monthly"
+        assert "1,500 a month" in result["text"] and "starting budget" in result["text"]
+        assert "written quote" in result["text"] and result["validation"]["ok"]
+    assert first["text"] != second["text"]
+    assert agent.advisor_context()["preferred_premium_budget"]["value"] == 1500
+    firm = agent.reply("I can pay up to INR 1800 per month.")
+    assert firm["state"]["premium_budget"]["value"] == 1800
+    assert firm["state"]["preferred_premium_budget"]["value"] == 1500
+
+
+@pytest.mark.parametrize("phrase", [
+    "Are you thinking about 1500 a month for the quote?",
+    "If I was thinking about 1500 a month, could we make it work?",
+    "I was thinking about fifteen hundred a month ago.",
+    "I was thinking about ten lakh of coverage.",
+])
+def test_a_question_hypothesis_or_coverage_is_not_a_preferred_premium(phrase):
+    assert spending_target(phrase) is None
 
 
 def test_lower_cover_request_does_not_make_up_an_unlisted_amount():

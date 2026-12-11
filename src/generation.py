@@ -66,7 +66,7 @@ TASK_TEMPLATES = {
 TASK_TEMPLATES["clarify_need"] = "I have not identified the type of cover yet. What type of insurance are you looking for?"
 TASK_TEMPLATES.update({"discovery_" + key: value for key, value in QUESTIONS.items()})
 GUIDED_TASKS = {"clarify_need", "guided_review", "handoff_summary", *("discovery_" + key for key in QUESTIONS)}
-FIXED_NEGOTIATION_TASKS = {"budget_ceiling", "keep_cover", "compare_lower_cover"}
+FIXED_NEGOTIATION_TASKS = {"budget_ceiling", "budget_target", "keep_cover", "compare_lower_cover"}
 LIVE_FIXED_TASKS = (GUIDED_TASKS - {"clarify_need"}) | PAUSE_PHRASES.keys() | {"explain_payment", REFERENCE_TASK, WRITTEN_QUOTES, STRATEGY_TASK, SALES_TASK} | FIXED_NEGOTIATION_TASKS
 LIVE_WORDING = (
     "You are an insurance adviser. Answer the latest buyer message directly in at most two short sentences. "
@@ -446,8 +446,8 @@ class OllamaClient:
 def validate_response(text, facts, history=(), customer_text="", task=None, clarification_amount=None, *, live=False):
     evidence = facts
     # A buyer's unclassified amount may be referenced, but is never a premium quote.
-    if task == "clarify_amount" and clarification_amount is not None:
-        evidence = [*facts, {"buyer_supplied_unclassified_amount": clarification_amount}]
+    if task in ("clarify_amount", "budget_target") and clarification_amount is not None:
+        evidence = [*facts, {"buyer_supplied_amount": clarification_amount}]
     check = validate_claim(text, evidence)
     repeated = text.strip().lower() in {h.strip().lower() for h in history if isinstance(h, str)}
     role_violations = []
@@ -490,17 +490,31 @@ def validate_response(text, facts, history=(), customer_text="", task=None, clar
             "repeated": repeated, "role_violations": list(dict.fromkeys(role_violations)), "task_violations": task_violations}
 
 
-def negotiation_reply(task, state, facts):
+def negotiation_reply(task, state, facts, history=()):
     if task == "clarify_price_priority":
         return "I understand the cost concern. Which matters more to you right now, keeping the coverage you want or lowering your premium budget?"
     if task == "compare_external_offer":
         return "Could you share the other insurer's written quote and policy terms so we can compare cover, exclusions, and premium? A price match would need insurer confirmation."
     cap = state.get("premium_budget")
+    preferred = state.get("preferred_premium_budget")
+    if task == "budget_target":
+        amount = f"{preferred['value']:,}"
+        if preferred["currency"] == "INR":
+            amount = "₹" + amount
+        period = "a month" if preferred["period"] == "monthly" else "a year"
+        if any(f"{amount} {period}" in reply and "starting budget" in reply for reply in history):
+            return (f"I have {amount} {period} as your starting budget. "
+                    "For any higher written quote, we can check what you'd get for the difference.")
+        return (f"I’ll use {amount} {period} as your starting budget. "
+                "If a written quote comes in higher, we can look at what the extra premium buys before you decide.")
     if task == "budget_ceiling":
         if cap and cap["period"] == "unknown":
             return "I can use that as your premium budget. Is it a monthly or annual spending limit?"
         return "I’ll use that as your premium limit. A written insurer quote is needed to see which options fit it."
     if task == "keep_cover":
+        if not cap and preferred:
+            return ("We can keep your coverage goal and compare written quotes against the budget you had in mind. "
+                    "Do you have a firm premium limit, or would you prefer to see what a higher premium would add?")
         if not cap:
             return "Let’s keep your coverage goal in place and check written quotes for it. What monthly or annual premium limit would you like to use?"
         if cap["period"] == "unknown":
@@ -529,6 +543,11 @@ def negotiation_reply(task, state, facts):
     return " ".join(sentences)
 
 
+def buyer_amount_for_validation(state):
+    field = "preferred_premium_budget" if state.get("dialogue_task") == "budget_target" else "amount_context"
+    return (state.get(field) or {}).get("value")
+
+
 def verified_fallback(action, facts, state, history, customer_text, wording=()):
     task = state.get("dialogue_task")
     if task == REFERENCE_TASK:
@@ -551,7 +570,7 @@ def verified_fallback(action, facts, state, history, customer_text, wording=()):
         return "The Advisor workspace shows the entered quote figures and the checks still needed.", True
     primary = TASK_TEMPLATES.get(task, template_response(action, facts))
     if task in NEGOTIATION_TASKS:
-        primary, wording = negotiation_reply(task, state, facts), ()
+        primary, wording = negotiation_reply(task, state, facts, history), ()
     question = state.get("buyer_question") if task is None else None
     if question in QUESTION_FALLBACKS:
         primary, wording = QUESTION_FALLBACKS[question], ()
@@ -595,7 +614,7 @@ def verified_fallback(action, facts, state, history, customer_text, wording=()):
         "Should we revisit your coverage needs or your premium budget? I do not have a verified payment quote.",
         "What else should we establish about your coverage or premium budget? There is no actual premium pricing here."])
     for candidate in candidates:
-        if validate_response(candidate, facts, history, customer_text, task, state.get("amount_context", {}).get("value"))["ok"]:
+        if validate_response(candidate, facts, history, customer_text, task, buyer_amount_for_validation(state))["ok"]:
             return candidate, candidate != preferred
     raise RuntimeError("No non-repeating verified fallback is available")
 
@@ -652,6 +671,7 @@ OPENROUTER_STEPS = {
     "initial_discovery": "establish the buyer's coverage goal",
     "clarify_amount": "distinguish desired cover from the premium budget",
     "budget_ceiling": "use or clarify the buyer's premium limit before comparing",
+    "budget_target": "acknowledge a starting premium budget and explain what to compare if a quote is higher",
     "keep_cover": "keep the coverage goal in place while checking affordability",
     "clarify_price_priority": "weigh keeping cover against reducing the premium",
     "compare_external_offer": "compare a competing offer using written terms",
@@ -673,7 +693,7 @@ def openrouter_step(action, state):
     return {"step": OPENROUTER_STEPS.get(step, step.replace("_", " ").lower()),
             "concern": concern if concern in NEGOTIATION_OPENINGS else None,
             "comparison": action == "COMPARE_OPTIONS" or task in {REFERENCE_TASK, WRITTEN_QUOTES, STRATEGY_TASK}
-            or task in NEGOTIATION_TASKS and task != "budget_ceiling"}
+            or task in NEGOTIATION_TASKS and task not in ("budget_ceiling", "budget_target")}
 
 
 def check_openrouter_framing(text, verified_reply, history, customer_text):
@@ -813,7 +833,7 @@ class ResponseGenerator:
                         rejection_reasons.append(issue)
                     candidate = f"{candidate} {fallback}"
                 check = validate_response(candidate, facts if openings or openrouter_framing else prompt_facts, history, customer_text, task,
-                                          state.get("amount_context", {}).get("value"), live=self.sales_phrases)
+                                          buyer_amount_for_validation(state), live=self.sales_phrases)
                 if result.get("strategy") != strategy:
                     rejection_reasons.append("strategy_mismatch")
                 if check["unsupported"]:
@@ -861,4 +881,4 @@ class ResponseGenerator:
                 "llm_rejection_details": rejection_details,
                  "fallback_rephrased": recovered if source == "template" or openrouter_framing else False,
                 "validation": validate_response(text, facts, history, customer_text, task,
-                                                state.get("amount_context", {}).get("value"), live=self.sales_phrases)}
+                                                buyer_amount_for_validation(state), live=self.sales_phrases)}

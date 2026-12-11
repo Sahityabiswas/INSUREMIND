@@ -12,7 +12,8 @@ from .buyer_preferences import deductible_limit, deductible_preference
 from .common import ACTIONS, PROFILES
 from .generation import ResponseGenerator
 from .dialogue_flow import (
-    NEGOTIATION_TASKS, PRICE_OBJECTION, DiscoveryFlow, amount_answer, asked_question, buyer_question, negotiation_step, spending_ceiling,
+    NEGOTIATION_TASKS, PRICE_OBJECTION, DiscoveryFlow, amount_answer, asked_question, buyer_question,
+    negotiation_step, spending_ceiling, spending_target,
 )
 from .health_reference import PROFILE_QUESTIONS, REFERENCE_TASK, observe_profile, reference_requested, reference_topic, reference_turn
 from .negotiation_policy import (
@@ -67,6 +68,7 @@ class ConversationSession:
         self.profile, self.previous_action, self.turn = profile, "DISCOVER_NEEDS", 0
         self.amount_context = {"value": None, "kind": "unknown", "period": "unknown"}
         self.premium_budget = None
+        self.preferred_premium_budget = None
         self.price_priority = None
         self.awaiting_price_priority = False
         self.discovery = DiscoveryFlow()
@@ -90,6 +92,7 @@ class ConversationSession:
     def advisor_context(self):
         return {"need": self.need, "coverage_target": self.discovery.coverage,
                 "premium_budget": dict(self.premium_budget) if self.premium_budget else None,
+                "preferred_premium_budget": dict(self.preferred_premium_budget) if self.preferred_premium_budget else None,
                 "household": {field: self.health_profile[field] for field in HOUSEHOLD_FIELDS
                               if field in self.health_profile},
                 "objections": list(self.buyer_concerns), "questions_asked": list(self.agent_questions),
@@ -119,11 +122,17 @@ class ConversationSession:
             ceiling = None
         if ceiling and "start" in ceiling:
             ceiling = {key: value for key, value in ceiling.items() if key not in ("start", "end")}
+        target = spending_target(text, include_span=bool(deductible)) if live and not (stop or pause) else None
+        if deductible and target:
+            same_amount = target["start"] == deductible["start"]
+            target = None if same_amount else {key: value for key, value in target.items() if key not in ("start", "end")}
         negotiation, priority = None, None
         if live and not stop and not pause:
             negotiation, priority = negotiation_step(
                 text, cues, question, self.price_priority, ceiling, awaiting_priority=self.awaiting_price_priority
             )
+            if target and not (negotiation or question or cues["payment_question"]):
+                negotiation = "budget_target"
             if priority:
                 self.price_priority = priority
                 self.awaiting_price_priority = False
@@ -146,7 +155,8 @@ class ConversationSession:
             elif entities["objection_hint"] != "NONE":
                 understanding.update(objection=entities["objection_hint"], objection_conf=None)
                 sources["objection"] = "explicit_cue"
-            elif cues["payment_question"] or cues["product_request"] or cues["ready_to_proceed"] or cues["acknowledged"] or cues["cooperative"]:
+            elif (target or cues["payment_question"] or cues["product_request"] or cues["ready_to_proceed"]
+                  or cues["acknowledged"] or cues["cooperative"]):
                 understanding.update(objection="NONE", objection_conf=None)
                 sources["objection"] = "explicit_cue"
         understanding["sources"] = sources
@@ -165,6 +175,8 @@ class ConversationSession:
         if entities["age"] is not None:
             self.age = entities["age"]
         if not stop:
+            if target:
+                self.preferred_premium_budget = target
             if ceiling:
                 self.premium_budget = dict(ceiling)
                 self.amount_context = {key: ceiling[key] for key in ("value", "kind", "period")}
@@ -192,11 +204,11 @@ class ConversationSession:
         if not stop:
             if self.discovery.active and self.discovery.coverage is not None:
                 self.amount_context = {"value": self.discovery.coverage, "kind": "coverage", "period": "unknown"}
-            if (cues["amount"] is not None and not answered and self.pending_agent_question == "coverage"
+            if (cues["amount"] is not None and not answered and not target and self.pending_agent_question == "coverage"
                     and self.amount_context["kind"] != "unknown"):
                 self.discovery.coverage = cues["amount"]
                 self.amount_context = {"value": cues["amount"], "kind": "coverage", "period": "unknown"}
-            elif (cues["amount"] is not None and not (answered or ceiling or deductible)
+            elif (cues["amount"] is not None and not (answered or ceiling or target or deductible)
                   and self.pending_agent_question not in PROFILE_QUESTIONS):
                 self.amount_context = {"value": cues["amount"], "kind": "unknown", "period": "unknown"}
                 task, decision_reason = "clarify_amount", "ambiguous_amount"
@@ -324,6 +336,7 @@ class ConversationSession:
             state["written_monthly_requested"] = cues["period"] == "monthly"
         state["extracted_entities"] = entities
         state["premium_budget"] = self.premium_budget
+        state["preferred_premium_budget"] = self.preferred_premium_budget
         if active_negotiation:
             state["sales_focus"] = focus
             state["price_concerns"] = list(dict.fromkeys([*self.buyer_price_concerns, *current_concerns]))

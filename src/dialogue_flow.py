@@ -3,6 +3,7 @@ import re
 
 from .entities import AMOUNT, amount_currency, numeric_value, payment_period
 from .nlp import live_cues
+from .spoken_numbers import number_phrase_at
 
 FIELDS = ("need", "age", "coverage", "existing", "budget")
 QUESTIONS = {
@@ -22,7 +23,7 @@ QUESTION_GUIDANCE = {
 }
 
 NEGOTIATION_TASKS = {
-    "clarify_price_priority", "keep_cover", "compare_lower_cover", "budget_ceiling", "compare_external_offer",
+    "clarify_price_priority", "keep_cover", "compare_lower_cover", "budget_ceiling", "budget_target", "compare_external_offer",
 }
 PRICE_OBJECTION = re.compile(
     r"\b(?:too (?:expensive|pricey)|(?:costs?|that's|this is|it's) too much(?! cover(?:age)?)"
@@ -34,6 +35,45 @@ PRICE_CONCESSION = re.compile(
 )
 LOWER_COVER = r"(?:less|lower|smaller|reduced)\s+(?:cover(?:age)?|sum insured)"
 TRADE_OFF_QUESTION = r"\b(?:give up|lose|sacrifice|change|difference|compare|side by side|what if|show me)\b"
+TARGET_PREFIX = re.compile(
+    r"(?:\b(?:(?:i|we) (?:was|were|am|are)|i'm|we're) thinking(?: of)?"
+    r"|\b(?:i|we) (?:would like|would prefer) to (?:spend|pay)"
+    r"|^\s*(?:(?:are you\s+)?was\s+)?thinking(?: of)?)\s+"
+    r"(?:(?:about|around|roughly|approximately)\s+)?(?:\u20b9|rs\.?|inr|[$€£]|usd|eur|gbp)?\s*",
+    re.I,
+)
+TARGET_PERIOD = re.compile(
+    r"\s*(?:(?:inr|rupees?|usd|eur|gbp|dollars?|euros?|pounds?)\s*)?"
+    r"(?P<period>\b(?:monthly|per month|a month|annually|annual|yearly|per year|a year)\b|/\s*(?:mo|month|yr|year)\b)"
+    r"(?!\s+(?:ago|later|(?:is|was|would be) too)\b)",
+    re.I,
+)
+
+
+def spending_target(text, *, include_span=False):
+    """Recognize an informal recurring budget while preserving it as a preference."""
+    text = text.replace("’", "'")
+    prefix = TARGET_PREFIX.search(text)
+    if not prefix or re.search(r"\b(?:if|suppose|imagine)\b[^.!?]*$", text[:prefix.start()], re.I):
+        return None
+    start = prefix.end()
+    match = AMOUNT.match(text, start)
+    if match:
+        end = match.end()
+    else:
+        spoken = number_phrase_at(text, start)
+        if not spoken:
+            return None
+        number, end = spoken
+        match = AMOUNT.fullmatch(number)
+    cadence = TARGET_PERIOD.match(text, end)
+    if not match or not cadence or not 0 < (value := numeric_value(match)) <= 10 ** 12:
+        return None
+    result = {"value": value, "kind": "premium_target", "period": payment_period(cadence.group("period")),
+              "currency": amount_currency(text, start, end), "text": text[start:end].strip()}
+    if include_span:
+        result.update(start=start, end=end)
+    return result
 
 
 def spending_ceiling(text, pending=None, previous_question=None, *, include_span=False):

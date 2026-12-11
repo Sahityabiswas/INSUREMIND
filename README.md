@@ -464,6 +464,10 @@ can pick a brief approved opening for that action. **OpenRouter** writes a short
 the negotiation step and a generic concern label. Quote amounts, buyer messages and transcripts
 stay in the reply renderer, which supplies the verified answer and handles workflow state.
 
+When a buyer gives a starting budget in ordinary conversation, the app records that preference
+separately from a confirmed premium limit. The verified reply acknowledges the amount and billing
+period, including when OpenRouter's quota is exhausted.
+
 Use the verified 158-input checkpoint included with the repository. Run from the project root after
 setup. The Naive Bayes baseline and regex extractor avoid the optional transformer dependencies for
 this demo, while PPO still selects the quote negotiation strategy.
