@@ -254,6 +254,7 @@ async function main() {
         await page.locator("[data-generator='openrouter']").click();
         assert(await page.locator("#openrouter-status").isVisible());
         assert.match(await page.locator("#openrouter-status").textContent(), /OpenRouter configured/);
+        assert.match(await page.locator("#openrouter-status").textContent(), /Auto · \d+ free wording models/);
         assert.equal(await page.locator("#model-status").getAttribute("title"), "nvidia/nemotron-3.5-lightning:free");
         await noOverflow();
         await apply();
@@ -261,10 +262,12 @@ async function main() {
         const entry = await send("I need health insurance for my family.", 30000);
         assert.equal(entry.response.source, "openrouter");
         assert.equal(entry.response.generation_reason, "openrouter_model_reply");
+        assert(entry.response.openrouter_model.endsWith(":free"));
         assert((await page.locator(".message-source").allTextContents()).includes("OpenRouter wording · verified reply"));
         const budgetTurn = await send("My premium budget is 1500 rupees per month.", 30000);
         assert.equal(budgetTurn.response.source, "openrouter");
         assert(budgetTurn.response.openrouter_framing && budgetTurn.response.validation.ok);
+        assert(budgetTurn.response.openrouter_model.endsWith(":free"));
         await noOverflow();
         await reset();
       }

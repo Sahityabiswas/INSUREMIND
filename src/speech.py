@@ -216,10 +216,15 @@ class EspeakTTS:
 def configured_tts(config):
     backend = os.environ.get("INSURANCE_TTS_BACKEND", config["backend"])
     if backend == "espeak":
-        return EspeakTTS()
-    if backend == "windows_sapi":
-        return WindowsTTS(config["voice"], config["rate"])
-    raise SpeechError("Unknown speech synthesis backend.")
+        local = EspeakTTS()
+    elif backend == "windows_sapi":
+        local = WindowsTTS(config["voice"], config["rate"])
+    else:
+        raise SpeechError("Unknown speech synthesis backend.")
+    if os.environ.get("INSUREMIND_OPENROUTER_SPEECH") == "1":
+        from .openrouter_audio import OpenRouterTTS
+        return OpenRouterTTS(local)
+    return local
 
 
 def record_microphone(path, seconds=8, device=None):

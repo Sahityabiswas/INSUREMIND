@@ -217,7 +217,9 @@ class SessionStore:
         record.touched = time.monotonic()
 
     def reply_audio(self, identifier, audio, request_id, review=False, clarification_id=None):
-        from src.speech import SpeechError, VoskASR, VoiceSession, read_wav
+        from src.openrouter_audio import OpenRouterAudio, audio_enabled
+        from src.openrouter_models import TRANSCRIBE
+        from src.speech import SpeechError, VoskASR, VoiceSession, normalize_spoken_text, read_wav
         from src.voice_turns import AMOUNT_CONFIDENCE
         if clarification_id is not None and (not isinstance(clarification_id, str) or not 1 <= len(clarification_id) <= 80):
             raise APIError(400, "Invalid voice confirmation reference.")
@@ -243,7 +245,7 @@ class SessionStore:
                     incoming.write_bytes(audio)
                     # Reject bad uploads before loading speech models or advancing the conversation.
                     try:
-                        read_wav(incoming, config["asr"]["max_audio_seconds"])
+                        _, audio_seconds = read_wav(incoming, config["asr"]["max_audio_seconds"])
                     except SpeechError as exc:
                         raise APIError(400, str(exc)) from exc
                     if self.asr is None:
@@ -255,6 +257,20 @@ class SessionStore:
                                           tone_deadline=cfg.get("tone_deadline_seconds", TONE_DEADLINE_SECONDS))
                     result = voice.reply_audio(incoming, outgoing, review=review and prior_review is None,
                                                prior_review=prior_review)
+                    if (review and prior_review is None and not result["accepted"] and not result.get("pending_amount_checks")
+                            and audio_enabled("transcription")):
+                        draft_started = time.monotonic()
+                        text = OpenRouterAudio().transcribe_for_review(audio)
+                        if text:
+                            normalized = normalize_spoken_text(text)
+                            duration = time.monotonic() - draft_started
+                            result.update(review=True, review_reason="hosted_transcription", draft_text=normalized,
+                                          transcript={"text": text, "normalized_text": normalized, "confidence": None,
+                                                      "model": TRANSCRIBE, "number_normalizer": None,
+                                                      "audio_seconds": audio_seconds, "asr_seconds": duration})
+                            result["timing"]["asr_seconds"] += duration
+                            result["timing"]["asr_and_response_seconds"] += duration
+                            result["timing"]["total_seconds"] += duration
                 result.pop("audio_path", None)
                 entry = None
                 if result["response"] is not None:
@@ -314,6 +330,7 @@ class SessionStore:
 
 
 def runtime_status():
+    from src.openrouter_audio import audio_enabled
     from src.speech import SpeechError, configured_tts
 
     config, output, checkpoint, nlp_path = voice_artifacts()
@@ -333,6 +350,8 @@ def runtime_status():
             "understanding": understanding_status(),
             "voice": {"ppo_ready": checkpoint.is_file(), "nlp_ready": nlp_path.is_file(),
                       "asr_ready": asr_ready and recognizer_available, "tts_available": tts_available,
+                      "openrouter_speech": audio_enabled("speech"),
+                      "openrouter_transcription": audio_enabled("transcription"),
                       "checkpoint": checkpoint.relative_to(ROOT).as_posix(),
                       "checkpoints": checkpoints,
                       "results_dir": output.relative_to(ROOT).as_posix(),

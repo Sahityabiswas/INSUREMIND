@@ -1,12 +1,16 @@
 import io
 import json
+from email.message import Message
 from http.client import IncompleteRead
+from threading import Event
 from urllib.error import HTTPError, URLError
+import wave
 
 import pytest
 
 from demo_server import SessionStore
-from src import generation
+from src import generation, openrouter_audio, speech
+from src.openrouter_models import FISH_S3, HEYGEN, LIGHTNING, MUSE, SUPER, TRANSCRIBE, ModelRouting, bounded_provider_call
 from src.conversation import ConversationSession
 from tests.test_sandbox_sales import OPENING, QUOTE_REVIEW
 
@@ -17,6 +21,7 @@ def isolated_hosted_environment(monkeypatch, tmp_path):
                  "INSURANCE_HOSTED_URL", "INSURANCE_HOSTED_MODEL", "INSURANCE_HOSTED_TIMEOUT", "OPENROUTER_API_KEY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(generation, "OPENROUTER_KEY_FILE", tmp_path / "openrouter-api-key")
+    monkeypatch.setattr(generation, "OPENROUTER_ROUTING", ModelRouting())
 
 
 def test_openrouter_has_its_own_model_endpoint_and_credentials(monkeypatch):
@@ -24,19 +29,20 @@ def test_openrouter_has_its_own_model_endpoint_and_credentials(monkeypatch):
     monkeypatch.setenv("INSURANCE_HOSTED_URL", "https://provider.example/v1/chat/completions")
     assert generation.OpenRouterClient().status()["issue"] == "hosted_key_missing"
     generation.OPENROUTER_KEY_FILE.write_text("test-file-key", encoding="utf-8")
-    assert generation.OpenRouterClient().status() == {
-        "configured": True, "model": "nvidia/nemotron-3.5-lightning:free",
-        "provider": "openrouter", "issue": None,
-    }
+    status = generation.OpenRouterClient().status()
+    assert status["configured"] and status["routing"] == "auto" and status["model"] == LIGHTNING
+    assert MUSE in status["conversation_models"] and status["catalog"]["transcription"]
+    assert all(model.endswith(":free") for models in status["catalog"].values() for model in models)
     monkeypatch.setenv("OPENROUTER_API_KEY", "router-test-key")
     buyer_text = "I need health insurance for my family."
 
     def complete(request, *, timeout):
         assert request.full_url == "https://openrouter.ai/api/v1/chat/completions"
         assert request.get_header("Authorization") == "Bearer router-test-key"
-        assert timeout == 20
+        assert 1 <= timeout <= 8
         body = json.loads(request.data)
-        assert body["model"] == "nvidia/nemotron-3.5-lightning:free"
+        assert body["model"] == LIGHTNING
+        assert body["provider"]["max_price"] == {"prompt": 0, "completion": 0}
         assert "response_format" not in body
         assert len(body["messages"]) == 2
         assert buyer_text not in request.data.decode()
@@ -52,6 +58,7 @@ def test_openrouter_has_its_own_model_endpoint_and_credentials(monkeypatch):
     session = store.create({"generator": "openrouter", "nlp_backend": "nb"})
     result = store.reply(session["id"], {"message": buyer_text, "request_id": "w1"})["response"]
     assert result["source"] == "openrouter" and result["generation_reason"] == "openrouter_model_reply"
+    assert result["openrouter_model"] == LIGHTNING
     assert result["openrouter_framing"] and result["validation"]["ok"] and result["llm_metrics"]["total_tokens"] == 30
     assert result["text"].startswith("Starting with your coverage goal makes the comparison easier.")
     assert "router-test-key" not in json.dumps(result)
@@ -67,7 +74,7 @@ def test_openrouter_stays_active_through_quote_review_and_negotiation(monkeypatc
     ))
 
     def complete(request, *, timeout):
-        assert timeout == 20
+        assert 1 <= timeout <= 8
         body = json.loads(request.data)
         assert len(body["messages"]) == 2
         context = json.loads(body["messages"][1]["content"])
@@ -128,7 +135,155 @@ def test_openrouter_rate_limit_leaves_verified_budget_step_available(monkeypatch
                                    "premium_budget": {"value": 1500, "period": "unknown"}})
     assert result["llm_attempted"] and result["generation_route"] == "llm_fallback"
     assert result["generation_reason"] == "hosted_rate_limited"
+    assert len(result["openrouter_attempts"]) == 2
     assert "monthly or annual" in result["text"] and result["validation"]["ok"]
+
+
+def test_openrouter_switches_models_in_the_same_turn_and_skips_a_cooling_model(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "router-test-key")
+    requests = []
+    second_turn = "Checking the written terms helps avoid surprises later."
+
+    def complete(request, *, timeout):
+        body = json.loads(request.data)
+        requests.append(body["model"])
+        if len(requests) == 1:
+            assert body["reasoning"] == {"effort": "none"}
+            raise HTTPError(request.full_url, 429, "Too Many Requests", {}, io.BytesIO())
+        assert body["reasoning"] == {"effort": "none"}
+        text = ("Reviewing your priorities first makes the comparison more useful. I can guarantee you approval."
+                if len(requests) == 2 else second_turn)
+        return io.BytesIO(json.dumps({"choices": [{"finish_reason": "stop", "message": {"content": text}}]}).encode())
+
+    monkeypatch.setattr(generation, "open_hosted", complete)
+    engine = generation.ResponseGenerator("openrouter", sales_phrases=True)
+    first = engine.generate("DISCOVER_NEEDS", {})
+    assert requests == [LIGHTNING, SUPER]
+    assert first["openrouter_model"] == SUPER and first["validation"]["ok"]
+    assert [attempt["reason"] for attempt in first["openrouter_attempts"]] == ["hosted_rate_limited", "accepted"]
+    assert "guarantee" not in first["text"]
+    later = engine.generate("BUILD_TRUST", {}, [first["text"]])
+    assert requests[-1] == SUPER
+    assert later["source"] == "openrouter" and later["text"].startswith(second_turn)
+
+
+def test_openrouter_retries_rejected_wording_with_a_comparison_model(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "router-test-key")
+    requests = []
+
+    def complete(request, *, timeout):
+        body = json.loads(request.data)
+        requests.append(body["model"])
+        if body["model"] == MUSE:
+            assert body["reasoning"] == {"effort": "low", "exclude": True}
+            assert body["max_tokens"] > 96
+        text = ("This plan includes guaranteed approval." if len(requests) == 1 else
+                "Checking the same terms makes the comparison worthwhile.")
+        return io.BytesIO(json.dumps({"choices": [{"finish_reason": "stop", "message": {"content": text}}]}).encode())
+
+    monkeypatch.setattr(generation, "open_hosted", complete)
+    result = generation.ResponseGenerator("openrouter", sales_phrases=True).generate("COMPARE_OPTIONS", {})
+    assert requests == [SUPER, MUSE]
+    assert result["openrouter_model"] == MUSE
+    assert [attempt["reason"] for attempt in result["openrouter_attempts"]] == ["reply_rejected", "accepted"]
+    assert "guaranteed approval" not in result["text"] and result["validation"]["ok"]
+
+
+def test_openrouter_shared_free_quota_stops_multiple_requests(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "router-test-key")
+    calls = []
+
+    def complete(request, *, timeout):
+        calls.append(request.full_url)
+        raise HTTPError(request.full_url, 429, "Too Many Requests", {},
+                        io.BytesIO(b'{"error":{"message":"Rate limit exceeded: free-models-per-day."}}'))
+
+    monkeypatch.setattr(generation, "open_hosted", complete)
+    engine = generation.ResponseGenerator("openrouter", sales_phrases=True)
+    for _ in range(2):
+        assert engine.generate("DISCOVER_NEEDS", {})["generation_reason"] == "openrouter_quota_exhausted"
+    assert len(calls) == 1
+
+
+def test_openrouter_cooldown_expires():
+    now = [100]
+    router = ModelRouting(clock=lambda: now[0])
+    router.record(LIGHTNING, "hosted_rate_limited", 0.1)
+    assert router.candidates((LIGHTNING, MUSE)) == (MUSE,)
+    now[0] += 61
+    assert router.candidates((LIGHTNING, MUSE)) == (LIGHTNING, MUSE)
+
+
+def test_openrouter_provider_deadline_bounds_a_slow_response():
+    release = Event()
+    try:
+        with pytest.raises(TimeoutError, match="response deadline"):
+            bounded_provider_call(release.wait, 0.05)
+    finally:
+        release.set()
+
+
+def test_openrouter_speech_switches_providers_and_preserves_wav(monkeypatch, tmp_path):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "router-test-key")
+    models = []
+
+    def open_audio(request, *, timeout):
+        assert request.full_url == "https://openrouter.ai/api/v1/audio/speech"
+        data = json.loads(request.data)
+        models.append(data["model"])
+        assert data["response_format"] == "pcm"
+        if len(models) == 1:
+            raise HTTPError(request.full_url, 503, "Busy", {}, io.BytesIO())
+        assert data["voice"] == "nadine"
+        result = io.BytesIO(b"\x01\x00" * 441)
+        result.headers = Message()
+        result.headers["Content-Type"] = "audio/pcm;rate=44100;channels=1"
+        return result
+
+    monkeypatch.setattr(openrouter_audio, "open_hosted", open_audio)
+    output = tmp_path / "voice.wav"
+    assert openrouter_audio.OpenRouterTTS(local=None).synthesize("Checking the terms helps.", output) == str(output)
+    assert models == [FISH_S3, HEYGEN]
+    with wave.open(str(output), "rb") as result:
+        assert result.getframerate() == 44100 and result.getnframes() == 441
+
+
+def test_openrouter_transcription_fallback_requires_review_and_confirmation(monkeypatch, tmp_path):
+    monkeypatch.setenv("INSUREMIND_OPENROUTER_TRANSCRIPTION", "1")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "router-test-key")
+    calls = []
+
+    class UnclearRecording:
+        def __init__(self, *_args, **_kwargs):
+            pass
+
+        def reply_audio(self, *_args, **_kwargs):
+            return {"accepted": False, "transcript": None, "response": None, "spoken_text": "Please repeat.",
+                    "timing": {"asr_seconds": 0.1, "asr_and_response_seconds": 0.11, "total_seconds": 0.12}}
+
+    def open_audio(request, *, timeout):
+        assert request.full_url == "https://openrouter.ai/api/v1/audio/transcriptions"
+        body = json.loads(request.data)
+        assert body["model"] == TRANSCRIBE and body["input_audio"]["format"] == "wav"
+        calls.append(body)
+        return io.BytesIO(b'{"text":"My budget is fifteen hundred rupees per month."}')
+
+    monkeypatch.setattr(speech, "VoiceSession", UnclearRecording)
+    monkeypatch.setattr(openrouter_audio, "open_hosted", open_audio)
+    store = SessionStore()
+    store.asr = object()
+    session = store.create({"pipeline": "voice", "policy": "rule", "generator": "template", "nlp_backend": "nb"})
+    audio = tmp_path / "input.wav"
+    speech.write_wav(audio, b"\0" * 3200)
+    direct = store.reply_audio(session["id"], audio.read_bytes(), "direct")
+    assert direct["transcript"] is None and not calls
+    draft = store.reply_audio(session["id"], audio.read_bytes(), "draft", review=True)
+    assert len(calls) == 1 and draft["review_reason"] == "hosted_transcription"
+    assert draft["entry"] is None and draft["response"] is None and not draft["accepted"]
+    assert draft["transcript"]["model"] == TRANSCRIBE and draft["transcript"]["confidence"] is None
+    entry = store.reply(session["id"], {"message": draft["draft_text"], "request_id": "confirmed",
+                                        "transcript_request_id": "draft"})
+    assert entry["turn"] == 1 and entry["voice"]["reviewed"]
 
 
 def test_hosted_buyer_conversation_checks_replies_and_keeps_fixed_turns_local(monkeypatch):

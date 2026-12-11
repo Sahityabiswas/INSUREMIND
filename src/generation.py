@@ -18,6 +18,9 @@ from .dialogue_flow import NEGOTIATION_TASKS, QUESTIONS, QUESTION_GUIDANCE
 from .advisor_case import WRITTEN_QUOTES, quote_reply
 from .health_reference import REFERENCE_TASK, reference_reply
 from .negotiation_policy import STRATEGY_TASK, strategy_reply
+from .openrouter_models import (COMPARISON_MODELS, CONVERSATION_MODELS, LIGHTNING, OPENROUTER_ALIASES,
+                                OPENROUTER_CATALOG, OPENROUTER_ENDPOINTS, OPENROUTER_ROUTING,
+                                bounded_provider_call, wording_parameters)
 from .sandbox_insurer import SALES_TASK, sales_reply
 
 HOSTED_GENERATORS = ("hosted", "openrouter")
@@ -27,8 +30,11 @@ DEFAULT_HOSTED_MODEL = "gpt-5.4-mini"
 OLLAMA_CLOUD_CHAT_URL = "https://ollama.com/api/chat"
 DEFAULT_OLLAMA_CLOUD_MODEL = "gemma4"
 OPENROUTER_CHAT_URL = "https://openrouter.ai/api/v1/chat/completions"
-OPENROUTER_MODEL = "nvidia/nemotron-3.5-lightning:free"
+OPENROUTER_MODEL = LIGHTNING
 OPENROUTER_KEY_FILE = Path(__file__).resolve().parents[1] / ".runtime" / "openrouter-api-key"
+OPENROUTER_ATTEMPTS = 2
+OPENROUTER_DEADLINE = 14
+OPENROUTER_STOP_ERRORS = {"hosted_auth_failed", "hosted_credits_required", "openrouter_quota_exhausted"}
 
 PRODUCT_ACTIONS = {"EXPLAIN_PRODUCT", "PERSONALIZE", "COMPARE_OPTIONS", "OFFER_ALTERNATIVE",
                    "AFFORDABILITY_FRAMING", "ASK_FOR_COMMITMENT"}
@@ -227,9 +233,8 @@ class HostedClient:
                 return json.load(response)
         except HTTPError as error:
             code = error.code
-            error.close()
-            reason = {401: "hosted_auth_failed", 402: "hosted_credits_required", 403: "hosted_auth_failed",
-                      429: "hosted_rate_limited"}.get(code, "hosted_request_failed")
+            with error:
+                reason = self.http_error_reason(error)
             raise HostedModelError(reason, f"The hosted model returned HTTP {code}.") from None
         except URLError as error:
             if isinstance(error.reason, TimeoutError):
@@ -242,15 +247,22 @@ class HostedClient:
         except (UnicodeError, ValueError):
             raise HostedModelError("hosted_invalid_response", "The hosted model returned an invalid reply.") from None
 
+    def http_error_reason(self, error):
+        return {401: "hosted_auth_failed", 402: "hosted_credits_required", 403: "hosted_auth_failed",
+                429: "hosted_rate_limited"}.get(error.code, "hosted_request_failed")
+
 
 class OpenRouterClient(HostedClient):
-    """Generate a conversational lead-in from a generic decision label."""
+    """Route generic wording through a bounded pool of free models."""
 
-    def __init__(self):
+    def __init__(self, routing=None):
         self.endpoint = OPENROUTER_CHAT_URL
         self.model = OPENROUTER_MODEL
-        self.timeout = 20.0
+        self.timeout = 8.0
+        self.routing = OPENROUTER_ROUTING if routing is None else routing
         self.last_metrics = {}
+        self.last_attempts = []
+        self.last_model = None
         self._key = os.environ.get("OPENROUTER_API_KEY", "").strip()
         if not self._key:
             try:
@@ -260,27 +272,86 @@ class OpenRouterClient(HostedClient):
 
     def status(self):
         return {"configured": bool(self._key), "model": self.model, "provider": "openrouter",
-                "issue": None if self._key else "hosted_key_missing"}
+                "issue": None if self._key else "hosted_key_missing", "routing": "auto",
+                "conversation_models": CONVERSATION_MODELS, "catalog": OPENROUTER_CATALOG,
+                "aliases": OPENROUTER_ALIASES, "endpoints": OPENROUTER_ENDPOINTS}
+
+    def http_error_reason(self, error):
+        if error.code == 429 and error.fp is not None:
+            detail = error.read(8192).decode("utf-8", errors="replace").lower()
+            if any(label in detail for label in ("free-models-per-", "free model daily", "free-models daily")):
+                return "openrouter_quota_exhausted"
+        return super().http_error_reason(error)
 
     def complete(self, _system, payload):
         self.last_metrics = {}
+        self.last_attempts = []
+        self.last_model = None
         if not self._key:
             raise HostedModelError("hosted_key_missing", "Set the OpenRouter API key on the INSUREMIND backend.")
-        strategy = payload["strategy"]
         system = (
             "Write one short, natural sentence for an insurance adviser to say before a verified reply. "
             "Explain why the upcoming step helps, or briefly acknowledge a concern when one is provided. "
+            "Use roughly eight to sixteen words and finish with a period. "
             "The next question or policy details will be supplied separately. "
             "Do not ask anything, give advice, invent any buyer detail, recite a policy fact, give figures, "
             "promise any outcome, announce agreement, or try to close a sale. Return only the sentence."
         )
-        context = {"strategy": strategy, "step": payload["step"]}
+        context = {"strategy": payload["strategy"], "step": payload["step"]}
         if payload.get("concern"):
             context["concern"] = payload["concern"]
-        body = {"model": self.model, "messages": [{"role": "system", "content": system},
-                {"role": "user", "content": json.dumps(context)}], "stream": False,
-                "max_completion_tokens": 96, "temperature": 0.55, "reasoning": {"effort": "none"}}
-        data = self.send(body)
+        body = {"messages": [{"role": "system", "content": system},
+                             {"role": "user", "content": json.dumps(context)}],
+                "stream": False, "temperature": 0.45,
+                "provider": {"max_price": {"prompt": 0, "completion": 0}}}
+        preferred = COMPARISON_MODELS if payload.get("comparison") else CONVERSATION_MODELS
+        models = self.routing.candidates(preferred)
+        if not models:
+            reason = "openrouter_quota_exhausted" if self.routing.quota_exhausted() else "model_unavailable"
+            raise HostedModelError(reason, "The free OpenRouter models are cooling down.")
+        deadline = time.monotonic() + OPENROUTER_DEADLINE
+        validate = payload.get("check_wording")
+        for model in models[:OPENROUTER_ATTEMPTS]:
+            started = time.monotonic()
+            if deadline - started < 1:
+                break
+            client = copy(self)
+            client.timeout = min(client.timeout, deadline - started)
+            error = None
+            try:
+                request = {**body, "model": model, **wording_parameters(model)}
+                data = bounded_provider_call(lambda client=client, request=request: client.send(request), client.timeout)
+                wording = self.reply_text(data)
+                if validate:
+                    candidates = re.split(r'(?<=[.!?])\s+|[\r\n]+', wording.strip(' "“”*'), maxsplit=2)
+                    text = next((line for line in candidates if not validate(line)), None)
+                    if not text:
+                        raise HostedModelError("reply_rejected", "The model's wording failed validation.")
+                else:
+                    text = wording
+                outcome = "accepted"
+            except (HostedModelError, TimeoutError, IncompleteModelReply) as exc:
+                error = exc
+                outcome = exc.reason if isinstance(exc, HostedModelError) else (
+                    "model_timed_out" if isinstance(exc, TimeoutError) else "reply_incomplete")
+            elapsed = time.monotonic() - started
+            self.routing.record(model, outcome, elapsed)
+            self.last_attempts.append({"model": model, "reason": outcome, "seconds": round(elapsed, 3)})
+            if error is None:
+                self.last_model = model
+                usage = data.get("usage")
+                if isinstance(usage, dict):
+                    self.last_metrics = {key: usage[key] for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+                                         if type(usage.get(key)) is int}
+                return {"strategy": payload["strategy"], "text": text}
+            if outcome in OPENROUTER_STOP_ERRORS:
+                raise error
+        if self.last_attempts:
+            raise error
+        raise TimeoutError("The OpenRouter reply deadline passed.")
+
+    @staticmethod
+    def reply_text(data):
         try:
             choice = data["choices"][0]
             message = choice["message"]
@@ -296,11 +367,7 @@ class OpenRouterClient(HostedClient):
             raise
         except (ValueError, AttributeError, IndexError, KeyError, TypeError):
             raise HostedModelError("hosted_invalid_response", "OpenRouter returned an invalid reply.") from None
-        usage = data.get("usage")
-        if isinstance(usage, dict):
-            self.last_metrics = {key: usage[key] for key in ("prompt_tokens", "completion_tokens", "total_tokens")
-                                 if type(usage.get(key)) is int}
-        return {"strategy": strategy, "text": text.strip()}
+        return text.strip()
 
 
 def template_response(action, facts, opening=None):
@@ -604,11 +671,13 @@ def openrouter_step(action, state):
         step = task or state.get("buyer_question") or action
     concern = state.get("sales_focus")
     return {"step": OPENROUTER_STEPS.get(step, step.replace("_", " ").lower()),
-            "concern": concern if concern in NEGOTIATION_OPENINGS else None}
+            "concern": concern if concern in NEGOTIATION_OPENINGS else None,
+            "comparison": action == "COMPARE_OPTIONS" or task in {REFERENCE_TASK, WRITTEN_QUOTES, STRATEGY_TASK}
+            or task in NEGOTIATION_TASKS and task != "budget_ceiling"}
 
 
 def check_openrouter_framing(text, verified_reply, history, customer_text):
-    if (not re.fullmatch(r"[\w\s,'’–-]+[.!]", text) or len(text.split()) > 24
+    if (not re.fullmatch(r"[\w\s,'’–-]+[.!]", text) or not 5 <= len(text.split()) <= 24
             or re.search(r"[\d\n\r]", text)
             or re.search(
                 r"\b(?:approved|guarantee\w*|enrol\w*|purchased?|eligible|cheapest|best|"
@@ -681,6 +750,7 @@ class ResponseGenerator:
                   STRATEGY_TASK: "quote_guided_negotiation", SALES_TASK: "sandbox_sales_workflow"}.get(
             task, "structured_buyer_step" if route == "deterministic_task" else "template_mode")
         llm_start, llm_seconds, metrics = None, 0.0, {}
+        router_trace = {}
         openings = (negotiation_openings(state, history)
                     if self.sales_phrases and task == STRATEGY_TASK and self.provider not in ("template", "openrouter") and not recovered
                     else {})
@@ -693,6 +763,8 @@ class ResponseGenerator:
             model_text, model_dialogue = customer_text, dialogue
             if openrouter_framing:
                 system, details = "", openrouter_step(action, state)
+                details["check_wording"] = lambda phrase: check_openrouter_framing(
+                    phrase, fallback, history, customer_text)
                 prompt_facts, model_text, model_dialogue = [], "", ()
             elif openings:
                 prompt_facts = []
@@ -764,15 +836,21 @@ class ResponseGenerator:
                 error_detail = str(exc)[:200]
                 reason = exc.reason if isinstance(exc, HostedModelError) else {
                     "TimeoutError": "model_timed_out", "IncompleteModelReply": "reply_incomplete"}.get(error, "model_unavailable")
+                if reason == "reply_rejected" and openrouter_framing:
+                    rejected = True
+                    rejection_reasons.append("unverified_openrouter_wording")
             finally:
                 llm_seconds = time.perf_counter() - llm_start
                 metrics = dict(getattr(client, "last_metrics", {}))
                 if source == "template":
                     route = "llm_fallback"
+                if openrouter_framing and isinstance(client, OpenRouterClient):
+                    router_trace = {"openrouter_attempts": client.last_attempts, "openrouter_model": client.last_model}
             if rejected:
                 reason = "reply_rejected"
         return {"text": text, "facts": facts, "action": action, "strategy": strategy,
                  "generation_route": route, "generation_reason": reason, "llm_attempted": attempt_llm,
+                 **router_trace,
                  **({"negotiation_phrasing": "verified_opening" if source != "template" else "verified_reply_only"}
                     if openings else {}),
                  **({"openrouter_framing": True} if openrouter_framing and source == "openrouter" else {}),

@@ -241,10 +241,10 @@ $env:OLLAMA_API_KEY = Read-Host "Ollama Cloud API key" -MaskInput
 The Ollama key is sent to `https://ollama.com/api/chat`. The configured model can be changed with
 `INSURANCE_HOSTED_MODEL`. Clear `INSURANCE_HOSTED_URL` when switching from a custom endpoint.
 
-### OpenRouter wording
+### OpenRouter automatic routing
 
-Select **OpenRouter** under **Response engine** and apply the profile. This option uses
-`nvidia/nemotron-3.5-lightning:free` for both text and voice conversations. Set
+Select **OpenRouter** under **Response engine** and apply the profile. This option automatically
+chooses among free wording models for both text and voice conversations. Set
 `OPENROUTER_API_KEY` on the backend or store the key in the git-ignored
 `.runtime/openrouter-api-key` file. The browser status shows the configuration state and model name.
 
@@ -253,14 +253,16 @@ $env:OPENROUTER_API_KEY = Read-Host "OpenRouter API key" -MaskInput
 & '..\term_project\Scripts\python.exe' demo_server.py --port 8797 --no-start-ollama
 ```
 
-The free model receives a generic label for the app's next step and writes a short conversational
+The selected free model receives a generic label for the app's next step and writes a short conversational
 sentence. The backend attaches the verified reply, including any next question, quote figures, and
 policy terms. Buyer messages, dialogue history, audio and quote figures stay on the backend. Buyer
 pauses and requests to end the conversation use the app's standard responses. If OpenRouter is
-unavailable or the sentence fails validation, the app displays the verified reply by itself.
+unavailable or the sentence fails validation, the app tries a second suitable free model within the
+turn's time budget. It displays the verified reply if no candidate is accepted. The **Decisions**
+panel shows the chosen model and any switch. See the [OpenRouter model configuration](docs/openrouter_models.md).
 The CLI uses the same option with `chat.py --generator openrouter`,
 `voice.py --generator openrouter` or `run_llm.py --generator openrouter`.
-[OpenRouter model card and data notice](https://openrouter.ai/nvidia/nemotron-3.5-lightning:free)
+[OpenRouter free model catalogue](https://openrouter.ai/collections/free-models)
 
 ### Hosted phone demo
 

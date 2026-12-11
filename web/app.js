@@ -278,6 +278,7 @@ function sourceName(response) {
   if (response.action === "RESPECT_REJECTION") return "Safety template";
   if (response.generation_reason === "hosted_credits_required") return "Template fallback · cloud credits required";
   if (response.generation_reason === "hosted_rate_limited") return "Template fallback · model rate limit";
+  if (response.generation_reason === "openrouter_quota_exhausted") return "Template fallback · OpenRouter free quota";
   if (response.generation_route === "llm_fallback" || response.llm_error || response.llm_rejected) return "Template fallback";
   if (response.generation_route === "deterministic_task") return "Deterministic reply";
   return "Template";
@@ -425,6 +426,9 @@ function renderInspector(entry) {
       statePair("Decision source", response.decision_source),
       statePair("Processing", `${(entry.duration_ms / 1000).toFixed(2)} s`));
     if (response.generation_reason) $("#runtime-trace").append(statePair("Reply reason", response.generation_reason));
+    if (response.openrouter_model) $("#runtime-trace").append(statePair("Wording model", response.openrouter_model, true));
+    if (response.openrouter_attempts?.length > 1) $("#runtime-trace").append(statePair("Model attempts",
+      response.openrouter_attempts.map(attempt => attempt.model + " (" + human(attempt.reason) + ")").join(" → "), true));
     if (response.policy_state_dim) $("#runtime-trace").append(statePair("Policy input features", String(response.policy_state_dim)));
     if (response.llm_metrics?.total_tokens !== undefined) $("#runtime-trace").append(statePair("Hosted tokens", response.llm_metrics.total_tokens));
     if (response.decision_source === "buyer_request") $("#runtime-trace").append(statePair("Buyer question", response.decision_reason));
@@ -443,7 +447,7 @@ function renderInspector(entry) {
     if (buyer.price_priority) $("#runtime-trace").append(statePair("Buyer's price priority", buyer.price_priority));
     if (response.sales_scenario) $("#runtime-trace").append(statePair("Sales scenario", response.sales_scenario));
     if (entry.voice) $("#runtime-trace").append(
-      statePair("ASR confidence", percent(entry.voice.transcript.confidence, 1)),
+      statePair("ASR confidence", entry.voice.transcript.confidence == null ? "Unavailable" : percent(entry.voice.transcript.confidence, 1)),
       statePair("ASR time", `${(entry.voice.timing?.asr_seconds ?? entry.voice.transcript.asr_seconds).toFixed(2)} s`),
       statePair("Audio duration", `${entry.voice.transcript.audio_seconds.toFixed(1)} s`));
     const timing = entry.voice?.timing;
@@ -724,6 +728,7 @@ async function sendAudio(blob, retry = null) {
       $("#character-count").textContent = `${$("#message").value.length} / 2000`;
       $("#transcript-review-label").textContent = result.clarification
         ? result.clarification.prompt + " Say just the missing detail, or edit and send the transcript."
+        : result.review_reason === "hosted_transcription" ? "Review the OpenRouter transcript before sending."
         : `${result.accepted ? "Transcript awaiting confirmation" : "Low-confidence transcript"} / ASR ${percent(result.transcript.confidence)}`;
       if (result.clarification && $("#auto-speak").checked) void playVoiceQuestion(result);
     } else if (result.entry) {
@@ -1202,11 +1207,18 @@ function renderModelStatus(generator) {
   $("#model-status").title = modelName;
   const routerStatus = $("#openrouter-status");
   routerStatus.hidden = generator !== "openrouter";
-  if (!routerStatus.hidden) routerStatus.textContent = [caption, modelName].filter(Boolean).join(" · ");
+  if (!routerStatus.hidden) {
+    const count = state.status.openrouter?.conversation_models?.length;
+    routerStatus.textContent = [caption, count ? "Auto · " + count + " free wording models" : modelName]
+      .filter(Boolean).join(" · ");
+  }
 }
 async function refreshStatus() {
   try {
     state.status = await api("/api/status");
+    if (state.status.voice.openrouter_transcription) {
+      $("#review-transcript").title = "Review each draft. A low-confidence recording may be sent to OpenRouter.";
+    }
     if (!state.session) {
       $("#nlp-backend").value = state.status.understanding?.backend || "nb";
       if (!state.status.voice.nlp_ready) state.pipeline = "text";
