@@ -25,7 +25,8 @@ Free web services sleep after 15 minutes without traffic. Opening the app wakes 
 
 ## Ollama backup on Render
 
-Run Ollama on the laptop's loopback address with the chosen model installed. Start
+Run Ollama on the laptop's loopback address with the chosen model installed. For a separate
+Ollama instance, set the relay's `INSUREMIND_OLLAMA_PORT` to that loopback port. Start
 `ollama_fallback_relay.py` with a random `INSUREMIND_OLLAMA_RELAY_KEY` and tunnel its loopback
 port over HTTPS. The relay exposes an authenticated wording route and keeps the Ollama API local.
 Configure `INSUREMIND_OLLAMA_RELAY` as a private Render environment variable containing JSON

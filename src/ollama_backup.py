@@ -38,7 +38,10 @@ def local_wording(context):
 
     validate_context(context)
     model = os.environ.get("INSURANCE_LLM_MODEL") or OLLAMA_WORDING_MODEL
-    client = OllamaClient(model, endpoint="http://127.0.0.1:11434/api/chat",
+    port = int(os.environ.get("INSUREMIND_OLLAMA_PORT", "11434"))
+    if not 1 <= port <= 65535:
+        raise ValueError("Invalid local Ollama port.")
+    client = OllamaClient(model, endpoint=f"http://127.0.0.1:{port}/api/chat",
                          timeout=OLLAMA_WORDING_TIMEOUT - 3, profile="voice", context_tokens=1024)
     payload = {"strategy": context["strategy"], "task": context["step"], "phrasing_only": True,
                "context": {"concern": context.get("concern")}}
