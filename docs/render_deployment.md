@@ -22,3 +22,17 @@ Open the HTTPS service URL and enter the phone pairing key in the app. The brows
 The reply label shows when OpenRouter contributed wording. The backend supplies the verified question or quote details and can answer if all eligible free models fail. For each turn, the trace shows the selected model, model switches, and the reason for using verified wording alone. The [model configuration](openrouter_models.md) lists the free candidates and specialist API endpoints.
 
 Free web services sleep after 15 minutes without traffic. Opening the app wakes it, which can take about a minute. Active conversation sessions are in memory and need to be recreated after a restart. [Render free web services](https://render.com/docs/free#free-web-services)
+
+## Ollama backup on Render
+
+Run Ollama on the laptop's loopback address with the chosen model installed. Start
+`ollama_fallback_relay.py` with a random `INSUREMIND_OLLAMA_RELAY_KEY` and tunnel its loopback
+port over HTTPS. The relay exposes an authenticated wording route and keeps the Ollama API local.
+Configure `INSUREMIND_OLLAMA_RELAY` as a private Render environment variable containing JSON
+with the tunnel's `url` ending in `/wording` and its `key`. Deploy the service after changing it.
+
+OpenRouter handles the first attempt. The backend tries Ollama after OpenRouter fails or exhausts its
+quota. Either model receives generic wording instructions. INSUREMIND validates the result and adds
+the authoritative question or quote details. If both routes fail, it serves the verified reply.
+Keep the laptop and tunnel running for the Ollama route. A new temporary tunnel needs its new URL
+in the Render environment.

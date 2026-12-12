@@ -267,6 +267,7 @@ async function newSession() {
 function sourceName(response) {
   if (response.negotiation_phrasing === "verified_opening") return "Quote-guided reply · LLM opening";
   if (response.negotiation_phrasing === "verified_reply_only") return "Quote-guided reply";
+  if (response.generation_reason === "ollama_backup_reply") return "Ollama backup · verified reply";
   if (response.source === "ollama") return "Local LLM";
   if (response.source === "hosted") return "Hosted LLM";
   if (response.openrouter_framing) return "OpenRouter wording · verified reply";
@@ -427,6 +428,12 @@ function renderInspector(entry) {
       statePair("Processing", `${(entry.duration_ms / 1000).toFixed(2)} s`));
     if (response.generation_reason) $("#runtime-trace").append(statePair("Reply reason", response.generation_reason));
     if (response.openrouter_model) $("#runtime-trace").append(statePair("Wording model", response.openrouter_model, true));
+    if (response.ollama_backup) {
+      const backup = response.ollama_backup;
+      if (backup.model) $("#runtime-trace").append(statePair("Ollama model", backup.model, true));
+      $("#runtime-trace").append(statePair("Ollama backup", human(backup.status)),
+        statePair("Switch reason", human(backup.primary_reason)));
+    }
     if (response.openrouter_attempts?.length > 1) $("#runtime-trace").append(statePair("Model attempts",
       response.openrouter_attempts.map(attempt => attempt.model + " (" + human(attempt.reason) + ")").join(" → "), true));
     if (response.policy_state_dim) $("#runtime-trace").append(statePair("Policy input features", String(response.policy_state_dim)));
@@ -1214,7 +1221,8 @@ function renderModelStatus(generator) {
   routerStatus.hidden = generator !== "openrouter";
   if (!routerStatus.hidden) {
     const count = state.status.openrouter?.conversation_models?.length;
-    routerStatus.textContent = [caption, count ? "Auto · " + count + " free wording models" : modelName]
+    const backup = state.status.openrouter?.ollama_backup?.configured;
+    routerStatus.textContent = [caption, count ? "Auto · " + count + " free wording models" : modelName, backup ? "Ollama backup" : null]
       .filter(Boolean).join(" · ");
   }
 }

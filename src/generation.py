@@ -18,6 +18,7 @@ from .dialogue_flow import NEGOTIATION_TASKS, QUESTIONS, QUESTION_GUIDANCE
 from .advisor_case import WRITTEN_QUOTES, quote_reply
 from .health_reference import REFERENCE_TASK, reference_reply
 from .negotiation_policy import STRATEGY_TASK, strategy_reply
+from .ollama_backup import OllamaBackup, WORDING_PROMPT
 from .openrouter_models import (COMPARISON_MODELS, CONVERSATION_MODELS, LIGHTNING, OPENROUTER_ALIASES,
                                 OPENROUTER_CATALOG, OPENROUTER_ENDPOINTS, OPENROUTER_ROUTING,
                                 bounded_provider_call, wording_parameters)
@@ -263,6 +264,8 @@ class OpenRouterClient(HostedClient):
         self.last_metrics = {}
         self.last_attempts = []
         self.last_model = None
+        self.backup = OllamaBackup()
+        self.last_backup = None
         self._key = os.environ.get("OPENROUTER_API_KEY", "").strip()
         if not self._key:
             try:
@@ -271,8 +274,10 @@ class OpenRouterClient(HostedClient):
                 self._key = ""
 
     def status(self):
-        return {"configured": bool(self._key), "model": self.model, "provider": "openrouter",
-                "issue": None if self._key else "hosted_key_missing", "routing": "auto",
+        configured = bool(self._key or self.backup.mode)
+        return {"configured": configured, "primary_configured": bool(self._key), "model": self.model,
+                "provider": "openrouter", "issue": None if configured else "hosted_key_missing", "routing": "auto",
+                "ollama_backup": {"configured": bool(self.backup.mode), "mode": self.backup.mode},
                 "conversation_models": CONVERSATION_MODELS, "catalog": OPENROUTER_CATALOG,
                 "aliases": OPENROUTER_ALIASES, "endpoints": OPENROUTER_ENDPOINTS}
 
@@ -287,20 +292,45 @@ class OpenRouterClient(HostedClient):
         self.last_metrics = {}
         self.last_attempts = []
         self.last_model = None
-        if not self._key:
-            raise HostedModelError("hosted_key_missing", "Set the OpenRouter API key on the INSUREMIND backend.")
-        system = (
-            "Write one short, natural sentence for an insurance adviser to say before a verified reply. "
-            "Explain why the upcoming step helps, or briefly acknowledge a concern when one is provided. "
-            "Use roughly eight to sixteen words and finish with a period. "
-            "The next question or policy details will be supplied separately. "
-            "Do not ask anything, give advice, invent any buyer detail, recite a policy fact, give figures, "
-            "promise any outcome, announce agreement, or try to close a sale. Return only the sentence."
-        )
+        self.last_backup = None
         context = {"strategy": payload["strategy"], "step": payload["step"]}
         if payload.get("concern"):
             context["concern"] = payload["concern"]
-        body = {"messages": [{"role": "system", "content": system},
+        try:
+            text = self.complete_openrouter(payload, context)
+        except (HostedModelError, TimeoutError, IncompleteModelReply) as primary:
+            if not self.backup.mode:
+                raise
+            reason = primary.reason if isinstance(primary, HostedModelError) else (
+                "model_timed_out" if isinstance(primary, TimeoutError) else "reply_incomplete")
+            self.last_backup = {"mode": self.backup.mode, "primary_reason": reason}
+            started = time.monotonic()
+            try:
+                backup = self.backup.complete(context)
+                self.last_backup["model"] = backup["model"]
+                text = self.valid_wording(backup["text"], payload.get("check_wording"))
+                self.last_backup["status"] = "accepted" if text else "reply_rejected"
+            except (OSError, HTTPException, RuntimeError, ValueError, TypeError, KeyError):
+                self.last_backup["status"] = "unavailable"
+                text = None
+            self.last_backup["seconds"] = round(time.monotonic() - started, 3)
+            if not text:
+                raise primary from None
+        return {"strategy": payload["strategy"], "text": text}
+
+    @staticmethod
+    def valid_wording(wording, validate):
+        if not isinstance(wording, str) or not wording.strip():
+            return None
+        if not validate:
+            return wording.strip()
+        candidates = re.split(r'(?<=[.!?])\s+|[\r\n]+', wording.strip(' "“”*'), maxsplit=2)
+        return next((line for line in candidates if not validate(line)), None)
+
+    def complete_openrouter(self, payload, context):
+        if not self._key:
+            raise HostedModelError("hosted_key_missing", "Set the OpenRouter API key on the INSUREMIND backend.")
+        body = {"messages": [{"role": "system", "content": WORDING_PROMPT},
                              {"role": "user", "content": json.dumps(context)}],
                 "stream": False, "temperature": 0.45,
                 "provider": {"max_price": {"prompt": 0, "completion": 0}}}
@@ -321,14 +351,9 @@ class OpenRouterClient(HostedClient):
             try:
                 request = {**body, "model": model, **wording_parameters(model)}
                 data = bounded_provider_call(lambda client=client, request=request: client.send(request), client.timeout)
-                wording = self.reply_text(data)
-                if validate:
-                    candidates = re.split(r'(?<=[.!?])\s+|[\r\n]+', wording.strip(' "“”*'), maxsplit=2)
-                    text = next((line for line in candidates if not validate(line)), None)
-                    if not text:
-                        raise HostedModelError("reply_rejected", "The model's wording failed validation.")
-                else:
-                    text = wording
+                text = self.valid_wording(self.reply_text(data), validate)
+                if not text:
+                    raise HostedModelError("reply_rejected", "The model's wording failed validation.")
                 outcome = "accepted"
             except (HostedModelError, TimeoutError, IncompleteModelReply) as exc:
                 error = exc
@@ -343,7 +368,7 @@ class OpenRouterClient(HostedClient):
                 if isinstance(usage, dict):
                     self.last_metrics = {key: usage[key] for key in ("prompt_tokens", "completion_tokens", "total_tokens")
                                          if type(usage.get(key)) is int}
-                return {"strategy": payload["strategy"], "text": text}
+                return text
             if outcome in OPENROUTER_STOP_ERRORS:
                 raise error
         if self.last_attempts:
@@ -387,10 +412,11 @@ def template_response(action, facts, opening=None):
 
 
 class OllamaClient:
-    def __init__(self, model=None, endpoint=None, timeout=None, profile="standard"):
+    def __init__(self, model=None, endpoint=None, timeout=None, profile="standard", context_tokens=None):
         if profile not in ("standard", "voice"):
             raise ValueError("Unknown LLM profile")
         self.profile, self.last_metrics = profile, {}
+        self.context_tokens = context_tokens
         self.model = model or os.environ.get("INSURANCE_LLM_MODEL", "")
         self.endpoint = endpoint or os.environ.get("INSURANCE_LLM_URL", "http://localhost:11434/api/chat")
         timeout_key = "INSURANCE_VOICE_LLM_TIMEOUT" if profile == "voice" else "INSURANCE_LLM_TIMEOUT"
@@ -407,7 +433,7 @@ class OllamaClient:
             raise RuntimeError("Set INSURANCE_LLM_MODEL to an installed Ollama model")
         body = {"model": self.model, "messages": [], "stream": False,
                 "keep_alive": os.environ.get("INSURANCE_LLM_KEEP_ALIVE", "30m"),
-                "options": {"num_ctx": 1536}}
+                "options": {"num_ctx": self.context_tokens or 1536}}
         request = Request(self.endpoint, json.dumps(body).encode(), {"Content-Type": "application/json"})
         with urlopen(request, timeout=timeout) as response:
             return json.load(response)
@@ -423,7 +449,7 @@ class OllamaClient:
                 "keep_alive": os.environ.get("INSURANCE_LLM_KEEP_ALIVE", "30m" if phrasing_only else "10m" if self.profile == "voice" else "5m"),
                 "options": {"temperature": 0, "seed": 42,
                             "num_predict": (80 if comparison else 57) if phrasing_only else 96 if self.profile == "voice" else 160,
-                            "num_ctx": 1536 if phrasing_only or self.profile == "voice" else 2048},
+                            "num_ctx": self.context_tokens or (1536 if phrasing_only or self.profile == "voice" else 2048)},
                 "messages": messages}
         req = Request(self.endpoint, json.dumps(body).encode(), {"Content-Type": "application/json"})
         with urlopen(req, timeout=self.timeout) as response:
@@ -851,6 +877,8 @@ class ResponseGenerator:
                     reason = ("quote_guided_negotiation" if openings else
                               {"openrouter": "openrouter_model_reply", "hosted": "hosted_model_reply",
                                "ollama": "local_model_reply"}[source])
+                    if openrouter_framing and isinstance(client, OpenRouterClient) and client.last_backup:
+                        source, reason = "ollama", "ollama_backup_reply"
             except (OSError, ValueError, KeyError, TypeError, RuntimeError) as exc:
                 error = type(exc).__name__
                 error_detail = str(exc)[:200]
@@ -866,6 +894,8 @@ class ResponseGenerator:
                     route = "llm_fallback"
                 if openrouter_framing and isinstance(client, OpenRouterClient):
                     router_trace = {"openrouter_attempts": client.last_attempts, "openrouter_model": client.last_model}
+                    if client.last_backup:
+                        router_trace["ollama_backup"] = client.last_backup
             if rejected:
                 reason = "reply_rejected"
         return {"text": text, "facts": facts, "action": action, "strategy": strategy,

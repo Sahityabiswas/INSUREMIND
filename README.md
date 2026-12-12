@@ -264,6 +264,18 @@ The CLI uses the same option with `chat.py --generator openrouter`,
 `voice.py --generator openrouter` or `run_llm.py --generator openrouter`.
 [OpenRouter free model catalogue](https://openrouter.ai/collections/free-models)
 
+### Ollama backup
+
+With Ollama running locally, the **OpenRouter** engine can ask it for wording after the cloud
+models fail or the shared quota is exhausted. Local demo startup enables this backup by default
+when it manages Ollama. An independently running Ollama daemon can be selected with
+`INSUREMIND_OLLAMA_BACKUP=1`. The app labels a successful switch **Ollama backup · verified reply**.
+The app supplies the verified question and quote details.
+
+The Render demo can use the laptop's Ollama through the authenticated wording relay. See the
+[Render deployment notes](docs/render_deployment.md#ollama-backup-on-render). The relay accepts
+generic step labels from the backend and needs the laptop and tunnel to stay online.
+
 ### Hosted phone demo
 
 Use the [Render deployment configuration](docs/render_deployment.md) for a phone demo that runs independently of the local computer. The hosted app serves the current interface and protects all API routes with a phone pairing key. OpenRouter credentials are supplied through the hosting service's private environment.

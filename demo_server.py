@@ -624,6 +624,7 @@ def main():
     parser.add_argument("--ollama-cpu", action="store_true", help="Skip GPU discovery when starting project-local Ollama")
     args = parser.parse_args()
     if not args.no_start_ollama:
+        os.environ.setdefault("INSUREMIND_OLLAMA_BACKUP", "1")
         start_local_ollama(cpu_only=args.ollama_cpu)
     try:
         server = DemoServer(("127.0.0.1", args.port))

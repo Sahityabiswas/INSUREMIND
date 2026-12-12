@@ -9,7 +9,7 @@ import wave
 import pytest
 
 from demo_server import SessionStore
-from src import generation, openrouter_audio, speech
+from src import generation, ollama_backup, openrouter_audio, speech
 from src.openrouter_models import FISH_S3, HEYGEN, LIGHTNING, MUSE, SUPER, TRANSCRIBE, ModelRouting, bounded_provider_call
 from src.conversation import ConversationSession
 from tests.test_sandbox_sales import OPENING, QUOTE_REVIEW
@@ -18,7 +18,8 @@ from tests.test_sandbox_sales import OPENING, QUOTE_REVIEW
 @pytest.fixture(autouse=True)
 def isolated_hosted_environment(monkeypatch, tmp_path):
     for name in ("OPENAI_API_KEY", "OLLAMA_API_KEY", "INSURANCE_HOSTED_API_KEY", "INSURANCE_HOSTED_PROVIDER",
-                 "INSURANCE_HOSTED_URL", "INSURANCE_HOSTED_MODEL", "INSURANCE_HOSTED_TIMEOUT", "OPENROUTER_API_KEY"):
+                 "INSURANCE_HOSTED_URL", "INSURANCE_HOSTED_MODEL", "INSURANCE_HOSTED_TIMEOUT", "OPENROUTER_API_KEY",
+                 "INSUREMIND_OLLAMA_BACKUP", "INSUREMIND_OLLAMA_RELAY"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(generation, "OPENROUTER_KEY_FILE", tmp_path / "openrouter-api-key")
     monkeypatch.setattr(generation, "OPENROUTER_ROUTING", ModelRouting())
@@ -204,6 +205,41 @@ def test_openrouter_shared_free_quota_stops_multiple_requests(monkeypatch):
         assert engine.generate("DISCOVER_NEEDS", {})["generation_reason"] == "openrouter_quota_exhausted"
     assert len(calls) == 1
 
+
+def test_openrouter_quota_switches_to_ollama_and_keeps_the_verified_budget_reply(monkeypatch):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "router-test-key")
+    monkeypatch.setenv("INSUREMIND_OLLAMA_BACKUP", "1")
+    calls = []
+
+    def rate_limit(request, *, timeout):
+        raise HTTPError(request.full_url, 429, "Too Many Requests", {},
+                        io.BytesIO(b'{"error":{"message":"Rate limit exceeded: free-models-per-day."}}'))
+
+    def local(context):
+        calls.append(context)
+        return {"text": "Your starting amount gives us a useful point of comparison.", "model": "llama3.2:3b"}
+
+    monkeypatch.setattr(generation, "open_hosted", rate_limit)
+    monkeypatch.setattr(ollama_backup, "local_wording", local)
+    agent = ConversationSession("rule", "openrouter", nlp_backend="nb")
+    result = agent.reply("I was thinking about fifteen hundred a month.")
+    assert result["source"] == "ollama" and result["generation_reason"] == "ollama_backup_reply"
+    assert result["ollama_backup"]["primary_reason"] == "openrouter_quota_exhausted"
+    assert result["ollama_backup"]["model"] == "llama3.2:3b"
+    assert result["validation"]["ok"] and "1,500 a month" in result["text"]
+    assert calls and set(calls[0]) == {"strategy", "step"} and "1500" not in json.dumps(calls)
+    assert not agent.reply("Please stop. I am not interested.")["llm_attempted"]
+    assert len(calls) == 1
+
+
+def test_invalid_ollama_backup_wording_leaves_the_verified_reply_available(monkeypatch):
+    monkeypatch.setenv("INSUREMIND_OLLAMA_BACKUP", "1")
+    monkeypatch.setattr(ollama_backup, "local_wording", lambda context: {
+        "text": "Your premium is 500 rupees.", "model": "llama3.2:3b"})
+    result = ConversationSession("rule", "openrouter", nlp_backend="nb").reply(
+        "I was thinking about fifteen hundred a month.")
+    assert result["source"] == "template" and result["ollama_backup"]["status"] == "reply_rejected"
+    assert "500 rupees" not in result["text"] and result["validation"]["ok"]
 
 def test_openrouter_cooldown_expires():
     now = [100]
