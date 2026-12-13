@@ -13,7 +13,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from .common import ACTION_TO_STRATEGY, STRATEGY_TO_ACTION
 from .sales_phrases import PAUSE_PHRASES, sales_wording
-from .state_products import insured_amount, recommend, validate_claim
+from .state_products import insured_amount, product_presentation, recommend, validate_claim
 from .dialogue_flow import NEGOTIATION_TASKS, QUESTIONS, QUESTION_GUIDANCE
 from .advisor_case import WRITTEN_QUOTES, quote_reply
 from .health_reference import REFERENCE_TASK, reference_reply
@@ -22,7 +22,7 @@ from .ollama_backup import OllamaBackup, WORDING_PROMPT
 from .openrouter_models import (COMPARISON_MODELS, CONVERSATION_MODELS, LIGHTNING, OPENROUTER_ALIASES,
                                 OPENROUTER_CATALOG, OPENROUTER_ENDPOINTS, OPENROUTER_ROUTING,
                                 bounded_provider_call, wording_parameters)
-from .sandbox_insurer import SALES_TASK, sales_reply
+from .sandbox_insurer import PLAN_TERMS, PRICE_ESTIMATE, SALES_TASK, sales_reply
 
 HOSTED_GENERATORS = ("hosted", "openrouter")
 GENERATORS = ("template", "ollama", "hybrid", *HOSTED_GENERATORS)
@@ -401,9 +401,15 @@ def template_response(action, facts, opening=None):
     if not facts:
         return "I couldn't find an eligible option for these constraints. We can clarify your requirements or end here."
     def describe(f):
-        exclusions = ", ".join(f["exclusions"]) or "none listed in the synthetic record"
-        return (f"{f['product_id']}: coverage {f['coverage']}; sum insured {f['sum_insured']}; "
-                f"premium band {f['premium']}; waiting period {f['waiting_period']}; exclusions: {exclusions}.")
+        display = product_presentation(f)
+        cover = display['display_sum_insured']
+        name = display['display_name'].lower()
+        description = f"The {name} lists {cover} of cover and falls in the {f['premium']} premium band."
+        if f["waiting_period"] != "none":
+            description += f" The listed waiting period is {f['waiting_period']}."
+        if display["display_exclusions"]:
+            description += " Check the terms on " + " and ".join(display["display_exclusions"]) + "."
+        return description
     if action == "COMPARE_OPTIONS":
         return (opening or "The eligible synthetic options are:") + " " + " ".join(describe(f) for f in facts[:2])
     if action == "ASK_FOR_COMMITMENT":
@@ -554,11 +560,11 @@ def negotiation_reply(task, state, facts, history=()):
         return "The demo catalogue does not have a comparable lower-cover option for those details. Which coverage requirement would you like to review?"
     reference, lower = facts
     sentences = [
-        f"In the demo catalogue, {lower['product_id']} lists {lower['sum_insured']} of cover in the {lower['premium']} premium band. "
-        f"{reference['product_id']} lists {reference['sum_insured']} in the {reference['premium']} premium band."
+        f"In the demo catalogue, the {lower['display_sum_insured']} option is in the {lower['premium']} premium band. "
+        f"The {reference['display_sum_insured']} option is in the {reference['premium']} premium band."
     ]
     lost = [benefit for benefit in reference["benefits"] if benefit not in lower["benefits"]]
-    additional = [item for item in lower["exclusions"] if item not in reference["exclusions"]]
+    additional = [item for item in lower["display_exclusions"] if item not in reference["display_exclusions"]]
     if lost:
         sentences.append(f"The lower option omits the listed {', '.join(lost)} benefit.")
     if additional:
@@ -628,10 +634,11 @@ def verified_fallback(action, facts, state, history, customer_text, wording=()):
         candidates.append("Could we compare the written policy terms and quote from each insurer on the same basis? Any price concession would need insurer confirmation.")
     elif facts:
         product = facts[0]
+        display = product_presentation(product)
         candidates.extend([
-            f"For {product['product_id']}, the documented waiting period is {product['waiting_period']}. Which policy term would you like to review next?",
-            f"The exclusions listed for {product['product_id']} are: {', '.join(product['exclusions']) or 'none listed'}. Which of these concerns you?",
-            f"The recorded coverage for {product['product_id']} is {product['coverage']}. What would you like to clarify about it?"])
+            f"The documented waiting period is {product['waiting_period']}. Which policy term would you like to review next?",
+            f"The exclusions listed are {', '.join(display['display_exclusions']) or 'none listed'}. Which of these concerns you?",
+            f"The plan lists {display['display_sum_insured']} of cover. What would you like to clarify about it?"])
     candidates.extend([
         "What would you like to clarify about the coverage or premium budget? I cannot add an unverified quote.",
         "Which coverage requirement or premium budget question should we review? No exact payment price is available in this demo.",
@@ -780,7 +787,9 @@ class ResponseGenerator:
         error_detail, rejection_reasons, rejection_details = None, [], {}
         hybrid_routing = self.provider == "hybrid" or self.provider in HOSTED_GENERATORS
         openrouter = self.provider == "openrouter"
-        openrouter_framing = openrouter and action != "RESPECT_REJECTION" and task not in PAUSE_PHRASES
+        sandbox_facts_only = task == SALES_TASK and state["sandbox_sales"]["step"] in (PRICE_ESTIMATE, PLAN_TERMS)
+        openrouter_framing = (openrouter and action != "RESPECT_REJECTION" and task not in PAUSE_PHRASES
+                              and not sandbox_facts_only)
         if self.sales_phrases:
             fixed_task = task in LIVE_FIXED_TASKS or (hybrid_routing and task == "clarify_amount")
             deterministic = fixed_task or action == "RESPECT_REJECTION"

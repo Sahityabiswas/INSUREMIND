@@ -265,6 +265,8 @@ async function newSession() {
 }
 
 function sourceName(response) {
+  if (response.source === "template" && response.decision_reason === "estimate_premium") return "Sandbox premium estimate";
+  if (response.source === "template" && response.decision_reason === "explain_family_cover") return "Sandbox plan terms";
   if (response.negotiation_phrasing === "verified_opening") return "Quote-guided reply · LLM opening";
   if (response.negotiation_phrasing === "verified_reply_only") return "Quote-guided reply";
   if (response.generation_reason === "ollama_backup_reply") return "Ollama backup · verified reply";
@@ -538,8 +540,17 @@ function renderInspector(entry) {
     if (response.closed_reason) $("#validation").append(validationLine(`Closed: ${human(response.closed_reason)}`, true));
     for (const product of response.facts) {
       const reference = element("div", "fact-reference");
-      const title = product.insurer ? `${product.insurer} ${product.name} ${product.variant || ""} / ${product.sum_insured}` : `${product.product_id} / ${product.sum_insured}`;
-      reference.append(element("strong", "", title), element("div", "", product.coverage));
+      const cover = product.display_sum_insured || product.sum_insured;
+      const name = product.display_name || (product.insurer ? `${product.insurer} ${product.name} ${product.variant || ""}`.trim() : product.product_id);
+      reference.append(element("strong", "", `${name} / ${cover}`));
+      if (product.source === "sandbox_estimate" && product.monthly_inr != null) {
+        reference.append(element("div", "", `${rupees.format(product.monthly_inr)} a month · ${rupees.format(product.annual_inr)} a year`),
+          element("div", "", `${rupees.format(product.deductible_inr)} annual deductible`),
+          element("div", "", product.example_eldest_age == null ? "Simulated estimate" : "Example household · simulated estimate"));
+        $("#fact-list").append(reference);
+        continue;
+      }
+      if (product.coverage && !product.display_name) reference.append(element("div", "", product.coverage));
       if (product.annual_base_premium != null) reference.append(element("div", "", `${rupees.format(product.annual_base_premium)} annual base rate`));
       if (product.annual_inr != null) reference.append(element("div", "", rupees.format(product.annual_inr) + " total first-year premium"));
       if (product.insurer) reference.append(insurerLinks(product));
@@ -1111,9 +1122,9 @@ async function loadProducts() {
     mark.append(icon(product.product_type.includes("HEALTH") ? "heart-pulse" : product.product_type === "RETIREMENT" ? "landmark" : "shield"));
     header.append(mark, element("span", `product-match ${product.eligible ? "" : "no-match"}`, product.eligible ? "Profile match" : "Outside profile"));
     const details = element("dl");
-    for (const [label, value] of [["Sum insured", product.sum_insured], ["Premium band", product.premium], ["Waiting period", product.waiting_period],
-      ["Eligibility", product.eligibility], ["Exclusions", product.exclusions.join(", ") || "None listed"]]) details.append(statePair(label, value));
-    article.append(header, element("h2", "", human(product.product_type)), element("div", "product-code", product.product_id), details);
+    for (const [label, value] of [["Sum insured", product.display_sum_insured || product.sum_insured], ["Premium band", product.premium], ["Waiting period", product.waiting_period],
+      ["Eligibility", product.eligibility], ["Exclusions", (product.display_exclusions || product.exclusions).join(", ") || "None listed"]]) details.append(statePair(label, value));
+    article.append(header, element("h2", "", product.display_name || human(product.product_type)), element("div", "product-code", product.product_id), details);
     $("#product-grid").append(article);
   }
   icons();

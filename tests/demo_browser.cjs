@@ -54,6 +54,22 @@ async function main() {
     }
     await page.waitForFunction(() => !document.querySelector("#message").disabled);
   }
+  async function checkPremiumEstimate() {
+    const example = await send("I need family health insurance. What is the monthly premium for 10 lakh cover?");
+    assert.equal(example.response.decision_reason, "estimate_premium");
+    assert.match(example.response.text, /₹10 lakh.*₹1,340 a month/);
+    assert((await page.locator(".message-source").allTextContents()).includes("Sandbox premium estimate"));
+    await noOverflow();
+    await page.setViewportSize({width: 390, height: 844});
+    const followup = await send("Two adults and one child. The eldest adult is 40.");
+    assert.match(followup.response.text, /For your household.*₹1,440 a month/);
+    const terms = await send("What is covered?");
+    assert.match(terms.response.text, /shared hospital cover.*single private room/);
+    await noOverflow();
+    assert.deepStrictEqual(errors, [], "No browser JavaScript or asset errors");
+    console.log("PASS simulated monthly premiums and family cover at desktop and mobile widths");
+  }
+
   async function checkPublishedRates() {
     await page.locator("[data-view='catalogue'].nav-button").click();
     await page.locator("#catalogue-need").selectOption("FAMILY_HEALTH");
@@ -289,13 +305,15 @@ async function main() {
     const quotePPO = process.env.DEMO_QUOTE_PPO_ONLY === "1";
     const sandboxSales = process.env.DEMO_SANDBOX_SALES_ONLY === "1";
     const quality = process.env.DEMO_NEGOTIATION_QUALITY_ONLY === "1";
-    if (process.env.DEMO_REFERENCE_ONLY === "1" || process.env.DEMO_ADVISOR_ONLY === "1" || quotePPO || sandboxSales || quality) {
+    const premiumEstimate = process.env.DEMO_PREMIUM_ESTIMATE_ONLY === "1";
+    if (process.env.DEMO_REFERENCE_ONLY === "1" || process.env.DEMO_ADVISOR_ONLY === "1" || quotePPO || sandboxSales || quality || premiumEstimate) {
       await page.locator("[data-pipeline='text']").click();
       await page.locator(quotePPO || sandboxSales || quality ? "[data-policy='ppo']" : "[data-policy='rule']").click();
       await page.locator("#nlp-backend").selectOption("nb");
       await page.locator("[data-generator='template']").click();
       await apply();
-      if (quality) await checkNegotiationQuality();
+      if (premiumEstimate) await checkPremiumEstimate();
+      else if (quality) await checkNegotiationQuality();
       else if (sandboxSales) await checkSandboxSales();
       else if (process.env.DEMO_ADVISOR_ONLY === "1" || quotePPO) await checkAdvisorWorkflow(quotePPO);
       else await checkPublishedRates();

@@ -414,6 +414,14 @@ The browser also shows the time from requesting audio to playback starting.
 
 ### Sandbox quote to application
 
+In **Conversation**, ask **How much would ₹10 lakh of family health cover cost per month?**
+The assistant shows both monthly and annual estimates from the sandbox schedule, along with
+the annual deductible for each option. With household details missing, it labels the figures
+as a household example and asks for the missing details. The numbers are simulated estimates.
+The reply is available without a confirmed budget and does not save a quote in Advisor. Chat
+and voice return estimate facts with `source: sandbox_estimate`, `cover_inr`, `monthly_inr`,
+`annual_inr` and `deductible_inr` when the selected amount is within the schedule.
+
 The Advisor workspace includes a fictional family-health insurer. It generates two quotes for the
 same cover with different deductibles. Premiums come from the sandbox rate schedule and stay the
 same when the buyer changes their spending limit. The buyer's limits determine which quotes are

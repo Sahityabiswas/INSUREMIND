@@ -25,7 +25,7 @@ from src.conversation import ConversationSession
 from src.generation import GENERATORS, HostedClient, OllamaClient, OpenRouterClient
 from src.negotiation_policy import QUOTE_STRATEGY_STATE_DIM
 from src.speech import TONE_DEADLINE_SECONDS
-from src.state_products import PRODUCTS, eligible
+from src.state_products import PRODUCTS, eligible, product_presentation
 from src.health_reference import PLAN
 from src.voice_runtime import voice_artifacts, voice_conversation
 from src.understanding import selected_backend, status as understanding_status
@@ -537,7 +537,8 @@ class DemoHandler(BaseHTTPRequestHandler):
                     validate_settings({"age": age, "budget": budget})
                     if need not in NEEDS:
                         raise APIError(400, "Invalid need.")
-                    self.send_content(200, {"products": [{**product, "eligible": eligible(product, need, budget, age)}
+                    self.send_content(200, {"products": [{**product, **product_presentation(product),
+                                                          "eligible": eligible(product, need, budget, age)}
                                                            for product in PRODUCTS],
                                             "insurer_reference": PLAN if need in (
                                                 "GENERAL_FINANCIAL_PROTECTION", "FAMILY_HEALTH") else None})

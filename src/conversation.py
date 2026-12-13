@@ -1,5 +1,6 @@
 """Text conversation entry point using the trained policy and verified generator."""
 import os
+import re
 import numpy as np
 
 from . import nlp, ppo_numpy
@@ -21,7 +22,10 @@ from .negotiation_policy import (
     build_strategy, encode_quote_strategy, rule_strategy,
 )
 from .sales_phrases import PAUSE_PHRASES
-from .sandbox_insurer import PRICE_QUESTION, SALES_TASK, SandboxSales, application_intent, normalized, price_concerns, requested_term
+from .sandbox_insurer import (
+    PLAN_TERMS, PRICE_ESTIMATE, PRICE_QUESTION, SALES_TASK, SandboxSales, application_intent, family_cover_terms,
+    normalized, premium_estimate, premium_requested, price_concerns, requested_term,
+)
 from .sim_env import action_mask
 from .state_products import (
     Memory, NEGOTIATION_STATE_DIM, STATE_DIM, build_state, compare_lower_cover, encode, encode_negotiation, recommend,
@@ -77,6 +81,8 @@ class ConversationSession:
         self.pending_agent_question = None
         self.health_profile = {}
         self.health_reference_active = False
+        self.pending_sandbox_estimate = None
+        self.last_sandbox_cover = None
         self.advisor = AdvisorCase()
         self.sandbox = SandboxSales(self.advisor)
         self.sales_focus = None
@@ -240,6 +246,7 @@ class ConversationSession:
                 task, decision_reason = pause, "buyer_requested_pause"
         reference = None
         requested_reference = False
+        previous_health_profile = self.health_profile
         if live and not stop and not pause and negotiation != "compare_external_offer":
             requested_reference = reference_requested(text, self.need)
             if self.need not in (None, "FAMILY_HEALTH") and not requested_reference:
@@ -298,6 +305,25 @@ class ConversationSession:
         if sandbox_active and not (stop or pause or requested_reference):
             sales = self._sandbox_turn(text, cues, question, negotiation, sales_intent, focus,
                                        focus_followup, is_price_objection, ceiling, priority)
+        answering_estimate = (self.pending_sandbox_estimate is not None and not question and not negotiation
+                              and self.health_profile != previous_health_profile)
+        counteroffer = cues["payment_question"] and re.search(r"\b(?:can|could|would) you (?:do|match|offer)\b", text, re.I)
+        if (live and not (sales or stop or pause or question == "existing_policy_terms" or compare_gaps
+                          or counteroffer or is_price_objection or cues["family_approval"] or self.health_reference_active)
+                and self.need == "FAMILY_HEALTH" and task not in (REFERENCE_TASK, WRITTEN_QUOTES)
+                and negotiation != "compare_external_offer"
+                and (not self.discovery.active or self.discovery.coverage is not None)
+                and (answering_estimate or cues["payment_question"] or premium_requested(text))
+                and (self.amount_context["value"] is None or self.amount_context["kind"] != "unknown"
+                     or answering_estimate or cover)):
+            coverage = cover[0]["value"] if len(cover) == 1 else self.pending_sandbox_estimate if answering_estimate else self.discovery.coverage
+            sales = premium_estimate(self.health_profile, coverage)
+            if answering_estimate and sales.get("question"):
+                sales["asking_only"] = True
+        elif (live and not (sales or stop or pause or self.health_reference_active) and task != WRITTEN_QUOTES
+              and self.need == "FAMILY_HEALTH" and self.last_sandbox_cover is not None
+              and question in ("coverage_details", "waiting_period", "exclusions")):
+            sales = family_cover_terms(self.last_sandbox_cover)
         if sales:
             task, decision_reason = SALES_TASK, sales["step"]
         elif ((self.strategic_negotiation or sandbox_active) and self.turn and self.need == "FAMILY_HEALTH"
@@ -388,7 +414,8 @@ class ConversationSession:
             mask = [action == "FOLLOW_UP" for action in ACTIONS]
         elif sales:
             action = {"review_term": "EXPLAIN_PRODUCT", "compare_external_quote": "BUILD_TRUST",
-                      "compare_external_terms": "COMPARE_OPTIONS",
+                      "compare_external_terms": "COMPARE_OPTIONS", PLAN_TERMS: "EXPLAIN_PRODUCT",
+                      PRICE_ESTIMATE: CLARIFY if sales.get("above_limit") or sales.get("asking_only") else "COMPARE_OPTIONS",
                       PRICE_QUESTION: CLARIFY}.get(
                           sales["step"], "FOLLOW_UP")
             mask = [action == candidate for candidate in ACTIONS]
@@ -522,6 +549,15 @@ class ConversationSession:
                     next_question = chosen
         if task == SALES_TASK and decision_reason == PRICE_QUESTION:
             next_question = PRICE_QUESTION
+        self.pending_sandbox_estimate = None
+        if (task == SALES_TASK and decision_reason == PRICE_ESTIMATE
+                and result["validation"]["ok"] and not result["fallback_rephrased"]):
+            estimate = state["sandbox_sales"]
+            if not estimate.get("above_limit"):
+                self.last_sandbox_cover = result["facts"][0]["cover_inr"]
+                next_question = estimate.get("question")
+                if next_question:
+                    self.pending_sandbox_estimate = self.last_sandbox_cover
         if "sales_focus" in state:
             self.sales_focus = state["sales_focus"]
             self.buyer_price_concerns = dict.fromkeys(state["price_concerns"])

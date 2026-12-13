@@ -61,9 +61,32 @@ def test_buyer_can_compare_eligible_catalogue_options_directly():
     result = session.reply("I want family health insurance. Can you compare the options?")
     assert result["action"] == "COMPARE_OPTIONS" and result["decision_source"] == "buyer_request"
     assert [fact["product_id"] for fact in result["facts"]] == ["HLTH-5L", "HLTH-10L"]
+    assert "₹5 lakh" in result["text"] and "₹10 lakh" in result["text"]
+    assert "pre-existing conditions during the first two years" in result["text"]
+    assert "HLTH-5L" not in result["text"] and "<2y" not in result["text"]
     existing = session.reply("What is the waiting period on my current policy?")
     assert existing["decision_reason"] == "existing_policy_terms" and not existing["facts"]
     assert "written terms of your current policy" in existing["text"]
+
+
+def test_family_premium_question_returns_a_simulated_example_then_uses_household():
+    session = ConversationSession("rule", "template", nlp_backend="nb")
+    example = session.reply("I need family health insurance. How much would 10 lakh cover cost per month?")
+    assert example["decision_reason"] == "estimate_premium" and example["asked_question"] == "household"
+    assert "For example" in example["text"] and "₹10 lakh" in example["text"]
+    assert example["validation"]["ok"] and not example["fallback_rephrased"]
+    assert session.reply("Two adults and one child")["asked_question"] == "eldest_age"
+    priced = session.reply("40")
+    assert priced["decision_reason"] == "estimate_premium" and priced["asked_question"] is None
+    assert "For your household" in priced["text"] and priced["validation"]["ok"]
+    assert [item["monthly_inr"] for item in priced["facts"]] == [1440, 1860]
+    assert [item["annual_inr"] for item in priced["facts"]] == [17280, 22320]
+    assert all(item["source"] == "sandbox_estimate" for item in priced["facts"])
+    assert not session.advisor.has_quotes and session.premium_budget is None
+    terms = session.reply("What is covered?")
+    assert terms["decision_reason"] == "explain_family_cover" and terms["validation"]["ok"]
+    assert "₹10 lakh" in terms["text"] and "single private room" in terms["text"]
+    assert "36 months for pre-existing conditions" in terms["text"]
 
 
 def test_real_family_approval_is_not_suppressed():

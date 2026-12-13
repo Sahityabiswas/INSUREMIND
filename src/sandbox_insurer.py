@@ -8,6 +8,14 @@ from .advisor_case import INDIA_TIME, SANDBOX_QUOTE, quote_reply
 SALES_TASK = "sandbox_sales"
 COVER_LEVELS = (500_000, 1_000_000, 1_500_000, 2_000_000)
 PRICE_QUESTION = "price_barrier"
+PRICE_ESTIMATE = "estimate_premium"
+PLAN_TERMS = "explain_family_cover"
+ESTIMATE_SOURCE = "sandbox_estimate"
+FAMILY_TERMS = {
+    "room": {"value": "Single private room", "clause": "Room eligibility"},
+    "waiting": {"value": "30 days for illness and 36 months for pre-existing conditions", "clause": "Waiting periods"},
+    "exclusions": {"value": "Routine outpatient care and elective cosmetic procedures", "clause": "General exclusions"},
+}
 TERM_LABELS = {"waiting": "Waiting periods", "exclusions": "Exclusions",
                "deductible": "Annual deductible", "copay": "Co-pay", "room": "Room category"}
 
@@ -79,7 +87,34 @@ def requested_term(text, question):
     return None
 
 
+def premium_requested(text):
+    wording = normalized(text)
+    is_question = "?" in wording or re.search(r"\b(?:what|which|how much|show|tell me|compare|list)\b", wording)
+    return bool(is_question and re.search(
+        r"\b(?:premiums?|(?:monthly|annual|yearly) (?:payment|price|cost)|how much\b.{0,55}\b(?:cost|pay|charge))\b", wording))
+
+
 def sales_reply(decision, facts):
+    if decision["step"] == PLAN_TERMS:
+        facts = facts[0]
+        return (f"The sandbox family plan has {facts['display_sum_insured']} of shared hospital cover "
+                f"and includes a {facts['terms']['room']['value'].lower()}. The waiting periods are "
+                f"{facts['terms']['waiting']['value']}. It excludes {facts['terms']['exclusions']['value'].lower()}.")
+    if decision["step"] == PRICE_ESTIMATE:
+        if decision.get("asking_only"):
+            return decision["follow_up"]
+        if decision.get("above_limit"):
+            return "The sandbox family plan offers up to ₹20 lakh of shared hospital cover. What coverage amount would you like to compare?"
+        cover = facts[0]["display_sum_insured"]
+        if decision["example"]:
+            opening = f"For example, for two adults and one child with the oldest adult aged 35, the sandbox estimates for {cover} of shared hospital cover are "
+        else:
+            opening = f"For your household, the sandbox estimates for {cover} of shared hospital cover are "
+        prices = " or ".join(
+            f"₹{fact['monthly_inr']:,} a month (₹{fact['annual_inr']:,} a year) with a ₹{fact['deductible_inr']:,} annual deductible"
+            for fact in facts
+        )
+        return f"{opening}{prices}. {decision['follow_up']}".strip()
     if decision["step"] == "compare_external_terms":
         text = quote_reply(facts, next_step=False)
         notes = []
@@ -130,11 +165,60 @@ def quote_input_error(buyer):
     return None
 
 
-def _make_quote(household, cover, variant, *, today):
+def _monthly_rate(household, cover, variant):
     age_band = (household["eldest_age"] - 18) // 10
-    monthly = (750 + 220 * (household["adults"] - 1) + 100 * household["children"]
-               + 100 * age_band + 85 * (cover // 500_000) + (0 if variant == "higher" else 420))
-    deductible = 20_000 if variant == "higher" else 5_000
+    return (750 + 220 * (household["adults"] - 1) + 100 * household["children"]
+            + 100 * age_band + 85 * (cover // 500_000) + (0 if variant == "higher" else 420))
+
+
+DEDUCTIBLES = {"higher": 20_000, "lower": 5_000}
+
+
+def premium_estimate(household, cover):
+    """Price a comparison from the sandbox schedule without saving an application quote."""
+    level = next((level for level in COVER_LEVELS if level >= (cover or COVER_LEVELS[0])), None)
+    decision = {"step": PRICE_ESTIMATE, "facts": []}
+    if level is None:
+        decision["facts"] = [{"source": ESTIMATE_SOURCE, "cover_inr": COVER_LEVELS[-1],
+                              "sum_insured": "20L", "display_sum_insured": "₹20 lakh",
+                              "display_name": "Family hospital cover limit"}]
+        decision["above_limit"] = True
+        return decision
+    adult_count, child_count, age = (household.get(key) for key in ("adults", "children", "eldest_age"))
+    example = adult_count not in (1, 2) or child_count not in (0, 1, 2) or age is None or not 18 <= age <= 64 or household.get("child_eligible") is False
+    rated = {"adults": 2, "children": 1, "eldest_age": 35} if example else household
+    for variant, deductible in DEDUCTIBLES.items():
+        monthly = _monthly_rate(rated, level, variant)
+        decision["facts"].append({
+            "source": ESTIMATE_SOURCE, "product_id": f"FAMILY-ESTIMATE-{variant.upper()}",
+            "display_name": f"Family hospital cover with a {variant} deductible",
+            "sum_insured": f"{level // 100_000}L", "display_sum_insured": f"₹{level // 100_000} lakh",
+            "cover_inr": level, "monthly_inr": monthly, "annual_inr": monthly * 12,
+            "deductible_inr": deductible, "example_eldest_age": 35 if example else None,
+        })
+    question = None
+    if example:
+        if adult_count is None or child_count is None:
+            question = "household"
+        elif age is None:
+            question = "eldest_age"
+    follow_ups = {
+        "household": "How many adults and children would you like to cover?",
+        "eldest_age": "How old is the oldest adult you’d like to cover?",
+    }
+    decision.update(example=example, question=question, follow_up=follow_ups.get(question, ""))
+    return decision
+
+
+def family_cover_terms(cover):
+    return {"step": PLAN_TERMS, "facts": [{"source": ESTIMATE_SOURCE,
+            "display_name": "Family hospital cover", "display_sum_insured": f"₹{cover // 100_000} lakh",
+            "cover_inr": cover, "terms": FAMILY_TERMS}]}
+
+
+def _make_quote(household, cover, variant, *, today):
+    monthly = _monthly_rate(household, cover, variant)
+    deductible = DEDUCTIBLES[variant]
     return {
         "insurer": "Sandbox Insurer", "plan": f"Family Floater · {variant.title()} deductible",
         "quote_id": "SBQ-" + uuid4().hex[:12].upper(),
@@ -145,11 +229,7 @@ def _make_quote(household, cover, variant, *, today):
             "cover": {"value": cover, "clause": "Benefit schedule"},
             "deductible": {"value": deductible, "clause": "Annual deductible"},
             "copay": {"value": 0, "clause": "Cost-sharing"},
-            "room": {"value": "Single private room", "clause": "Room eligibility"},
-            "waiting": {"value": "30 days for illness and 36 months for pre-existing conditions",
-                        "clause": "Waiting periods"},
-            "exclusions": {"value": "Routine outpatient care and elective cosmetic procedures",
-                           "clause": "General exclusions"},
+            **FAMILY_TERMS,
         },
     }
 

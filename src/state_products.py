@@ -40,6 +40,26 @@ PRODUCTS = [
 ]
 BUDGET_OK = {"low": ["low"], "mid": ["low", "mid"], "high": ["low", "mid", "high"], "unknown": ["low", "mid", "high"]}
 
+PRODUCT_NAMES = {
+    "FAMILY_HEALTH": "Family hospital plan", "LIFE_PROTECTION": "Term life plan",
+    "RETIREMENT": "Retirement annuity", "ACCIDENT_PROTECTION": "Accident protection plan",
+    "CRITICAL_ILLNESS": "Critical illness plan", "CHILD_PROTECTION": "Child education plan",
+}
+EXCLUSION_LABELS = {
+    "cosmetic": "cosmetic procedures", "pre-existing<2y": "pre-existing conditions during the first two years",
+    "suicide<1y": "suicide during the first year", "early-withdrawal-fee": "fees for early withdrawal",
+    "hazardous-sports": "hazardous sports", "pre-existing": "pre-existing conditions",
+}
+
+
+def product_presentation(product):
+    cover = product["sum_insured"]
+    return {
+        "display_name": PRODUCT_NAMES.get(product.get("product_type"), "Insurance plan"),
+        "display_sum_insured": f"₹{cover[:-1]} lakh" if cover.endswith("L") else cover,
+        "display_exclusions": [EXCLUSION_LABELS.get(term, term) for term in product["exclusions"]],
+    }
+
 class Memory:
     def __init__(self, k=5): self.h = deque(maxlen=k)
     def add(self, s): self.h.append(s)
@@ -143,7 +163,7 @@ def recommend(need, budget="unknown", age=35, minimum_cover=None):
             return True
         value = insured_amount(product)
         return value is not None and value >= minimum_cover
-    return [dict(p) for p in PRODUCTS if eligible(p, need, budget, age) and enough_cover(p)]
+    return [{**p, **product_presentation(p)} for p in PRODUCTS if eligible(p, need, budget, age) and enough_cover(p)]
 
 
 def compare_lower_cover(need, age, target=None, requested=None):

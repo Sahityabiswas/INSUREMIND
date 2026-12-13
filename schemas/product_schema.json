@@ -21,6 +21,9 @@
   ],
   "properties": {
     "product_id": { "type": "string" },
+    "display_name": { "type": "string" },
+    "display_sum_insured": { "type": "string" },
+    "display_exclusions": { "type": "array", "items": { "type": "string" } },
     "product_type": { "type": "string" },
     "coverage": { "type": "string" },
     "premium": { "enum": ["low", "mid", "high"] },
