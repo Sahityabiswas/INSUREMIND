@@ -1,6 +1,6 @@
 # INSUREMIND end-to-end technical guide
 
-This guide follows the implementation published at commit `0f4d5f5`. INSUREMIND is a research prototype for text and voice insurance conversations. Its most developed workflow is family health insurance. It collects the buyer's needs, remembers spending and coverage limits, explains documented quotes, and supports an advisor handoff or a consent-based application inside a fictional insurer sandbox.
+INSUREMIND is a research prototype for text and voice insurance conversations. Its most developed workflow is family health insurance. It collects the buyer's needs, remembers spending and coverage limits, explains documented quotes, and supports an advisor handoff or a consent-based application inside a fictional insurer sandbox. The adaptive family-health release includes a practice case with a competing offer, employer cover, and a fictional super top-up.
 
 ## 1. What runs on every turn
 
@@ -17,7 +17,7 @@ flowchart TD
     G --> H["Render with verified product or quote evidence"]
     I["Optional LLM wording or approved opening"] --> H
     H --> J["Text reply, decision trace and session update"]
-    J --> K["Optional Windows speech synthesis and playback"]
+    J --> K["Optional speech synthesis and playback"]
 ~~~
 
 *Figure 1. The voice channel feeds the same conversation engine as text. A pending voice clarification holds the intake turn until it can be accepted. An explicit stop takes priority when recognised.*
@@ -36,13 +36,13 @@ The browser is the interface. The Python server owns session state and decisions
 | General dialogue policy | Rule strategy or a saved linear PPO checkpoint | Structured state and mask → one allowed dialogue action |
 | Quote negotiation policy | Separate 158-input linear PPO checkpoint or quote rules | Buyer limits, quote evidence and allowed actions → a move such as explaining a trade-off or checking missing evidence |
 | Reply wording | Verified renderer, optional local or hosted LLM | Assigned strategy and permitted context → validated text or an approved opening |
-| Spoken reply | Windows SAPI | Validated response text or a confirmation question → playable WAV |
+| Spoken reply | Windows SAPI locally or eSpeak NG on Render | Validated response text or a confirmation question → playable WAV |
 
 ### 1.2 Language understanding and evidence
 
 MiniLM takes the latest text, tokenises it and encodes it into contextual representations. The implementation pools the token representations over the attention mask. A linear intent head uses softmax to select one label, such as a price inquiry. A separate linear objection head uses independent sigmoid scores, so an utterance can express more than one objection. Validation data was used to select the objection thresholds. The rules also recognise explicit stops and certain task cues. Amount parsing and quote facts come from their own structured paths, so an intent label alone does not establish a budget or application permission. GoEmotions supplies the label source for the separately mapped text-emotion model. Its mapped labels are text estimates. [Understanding implementation](../src/understanding.py) · [Model heads](../src/transformer_model.py) · [Training and label mapping](understanding.md) · [MiniLM paper](https://proceedings.neurips.cc/paper_files/paper/2020/hash/3f5ee243547dee91fbd053c1c4a845aa-Abstract.html) · [GoEmotions paper](https://aclanthology.org/2020.acl-main.372/)
 
-The system treats three amounts separately. **Coverage target** is the desired insurance cover, **premium ceiling** is what the buyer can pay per month or year, and **deductible ceiling** is the maximum deductible the buyer accepts. For written quotes, the advisor enters quote identity, expiry, household match, underwriting status, documented billing figures and term clauses. A monthly ceiling uses verified monthly billing evidence when evaluating a written quote. An undocumented instalment remains unresolved. An existing-policy comparison uses recorded clauses and flags missing evidence for review. A public rate-card lookup is a separate reference workflow. The fictional sandbox generates quotes from its own rate schedule, checks buyer limits and records consent for the chosen quote before accepting a simulated application. Application submission and simulated policy issuance are separate actions. [Advisor workflow](../src/advisor_case.py) · [Buyer limits](../src/buyer_preferences.py) · [Public plan reference](../src/health_reference.py) · [Fictional sandbox](../src/sandbox_insurer.py)
+The system tracks the **existing cover**, **desired total cover**, **premium ceiling**, **deductible ceiling** and **buyer-reported competitor premium** separately. A monthly ceiling uses documented monthly billing evidence when evaluating a written quote. For written quotes, the advisor enters quote identity, expiry, household match, underwriting status, billing figures and term clauses. A public rate-card lookup is a separate reference workflow. The fictional sandbox generates quotes from its own schedule, checks buyer limits and records consent for the chosen quote. Application submission and simulated policy issuance are separate actions. [Advisor workflow](../src/advisor_case.py) · [Buyer limits](../src/buyer_preferences.py) · [Public plan reference](../src/health_reference.py) · [Fictional sandbox](../src/sandbox_insurer.py)
 
 ## 2. Voice system
 
@@ -80,7 +80,7 @@ The acoustic estimate can inform advisory presentation or phrasing. Its label ha
 
 ### 2.4 Reply audio and timing
 
-After the conversation engine produces a response, the browser can request its spoken form from `POST /api/sessions/{id}/speech`. It can also request audio for an active clarification. The browser sends an existing turn number or the clarification ID. The backend retrieves the corresponding text, prepares a short spoken form when appropriate, and calls Windows SAPI. The configured default voice is **Microsoft Zira Desktop**. The browser plays the returned WAV and can cancel playback. **Interrupt and speak** stops the current audio and lets the buyer record the next turn. The voice CLI can synthesise directly to an output file. Toggling spoken replies changes playback behaviour while the text reply remains visible. [Spoken wording](../src/voice_turns.py) · [Windows SAPI bridge](../src/speech_sapi.ps1) · [Voice CLI](../voice.py)
+After the conversation engine produces a response, the browser can request its spoken form from `POST /api/sessions/{id}/speech`. It can also request audio for an active clarification. The browser sends an existing turn number or the clarification ID. The backend prepares the corresponding text for speech and uses Windows SAPI locally or eSpeak NG on the Render deployment. The configured Windows voice is **Microsoft Zira Desktop**. The browser plays the returned WAV and can cancel playback. **Interrupt and speak** stops the current audio and lets the buyer record the next turn. The voice CLI can synthesise directly to an output file. [Spoken wording](../src/voice_turns.py) · [Speech backends](../src/speech.py) · [Voice CLI](../voice.py)
 
 When diagnosing lag, inspect the recording end, ASR time, tone wait, decision or provider time, and synthesis or playback time separately. The API records timing for recognition and the response and reports synthesis timing on the separate speech request. Browser playback startup adds client-side waiting. A slow spoken reply can therefore come from audio preparation even when the text answer is already available. [Voice troubleshooting and endpoint details](voice.md)
 
@@ -139,6 +139,14 @@ The verified run trained for 3,500 environment steps per seed across seeds 41, 7
 
 The older general text experiment used synthetic dialogues and a broader multi-objective reward covering discovery, objection resolution, suitability and pressure. The voice training experiment used synthetic speech, ran it through ASR, and trained PPO on the resulting text-derived observations. It did not train a new recogniser or speech synthesiser. Those experiments use their own environments and metrics. [General training](../run_all.py) · [Voice training](../train_voice.py) · [Voice experiment guide](voice.md)
 
+### 3.5 Adaptive family-health dialogue
+
+The family-health workflow handles confirmation and objections before dispatching eligible quote-level moves to PPO. Each affirmation answers the preceding question. A new concern in the same message can change the next move. The workflow records a competitor premium as buyer-reported evidence until a written offer with comparable household and payment terms is available. Pauses and refusals take priority. The same workflow runs for a typed message or an accepted voice transcript. [Dialogue rules](../src/family_negotiation.py) · [Policy dispatch](../src/conversation.py)
+
+The **Family negotiation practice** preset supplies a fictional ₹2,400 monthly standalone quote and a ₹5 lakh existing policy. The buyer can ask for ₹10 lakh of cover, state a ₹2,000 monthly limit and raise a ₹1,800 competitor offer. The fixed-price fictional super top-up provides ₹5 lakh of supplemental cover above a ₹5 lakh annual aggregate deductible at ₹1,650 monthly or ₹19,800 annually. Compatibility with a documented ₹5 lakh base policy for the same household is required before the engine counts both layers together. Readiness for a selected sandbox application is checked against current evidence and buyer limits. Submission requires separate explicit consent. [Practice and quote workflow](../README.md#sandbox-quote-to-application)
+
+Before and after the dialogue update, the replay used the same 29 fictional buyer turns in three scenarios. Passed checks increased from 2/20 to 20/20 and exact repeats of question wording fell from four to zero. The checks cover amount roles, objections, competitor evidence and safe endings. This measures the dialogue implementation with fixed policy weights. [Recorded replay](../results/family_negotiation/benchmark.json) · [Regression cases](../tests/test_family_negotiation.py)
+
 ## 4. How the LLM is used
 
 ### 4.1 Separate settings for strategy and wording
@@ -160,6 +168,8 @@ Gemma and Llama are existing LLMs that the project calls at inference time for r
 **Eligible general conversation.** The engine chooses an action and prepares a verified response before calling a provider. The wording request can include that strategy, the latest buyer text, up to three recent conversation exchanges, and relevant structured facts or context. Hybrid and live paths narrow the fact list to fields relevant to the question. Local Ollama and the hosted Chat Completions path use structured output. The Ollama Cloud path accepts its native chat text and checks it locally. The validator looks for the requested reply shape, unsupported values or claims in the implemented checks, repeated replies, inappropriate role or task phrasing, and strategy mismatches where applicable. These checks are specific to the project and do not provide a general factuality guarantee.
 
 **Eligible quote negotiation.** The system constructs the financial reply first from the exact quote and clauses. If the response engine allows a provider call and approved openings are available, it sends the generic opening choices and a concern label such as “deductible”. This request contains no raw buyer message, transcript, or quote amounts. It asks the provider to return a choice ID. The locally configured two-second timeout caps this provider attempt's request timeout. The renderer attaches the selected pre-approved opening to the already verified quote reply. The structured evidence still determines every financial figure. If there is no valid selection, the verified reply is available by itself. [Response generation and validation](../src/generation.py) · [Quote renderer](../src/negotiation_policy.py)
+
+**Paired phone wording.** The backend can ask OpenRouter for a short opening using the current negotiation step and concern. It can switch among eligible free text models, or try the local Ollama wording backup when configured. The relay is authenticated and keeps the Ollama HTTP API on the laptop. Each candidate opening is checked before the backend appends the verified reply. [OpenRouter routing](openrouter_models.md) · [Ollama relay and launcher](render_deployment.md#ollama-backup-on-render)
 
 Hosted general conversation can send selected text and facts to the chosen provider. Browser ASR, waveform analysis and TTS run on the INSUREMIND backend. The voice recording itself follows the project's speech path. Template mode is the provider-free option for the demo.
 
@@ -206,7 +216,7 @@ Speaking the same buyer messages adds capture, ASR and possible clarification be
 
 The quote PPO improved on the earlier checkpoint for the harder scenarios. The current rules achieved the same resolution totals. The results are based on authored cases or generated audio. The project has no measured real-buyer conversion rate or ground-truth acoustic-emotion accuracy for insurance conversations. The acoustic display and optional LLM are capabilities whose real-user quality needs separate measurement. [Language metrics](../results/metrics/classification_metrics.json) · [Current PPO outcomes](../results/negotiation_quality/report.json) · [Earlier PPO replay](../results/negotiation_quality/legacy_comparison.json)
 
-The workspace's December evaluation also records the system and voice probes. In the academic submission these files travel with the report under `.runtime/project_metrics_2026-12-07/`. The public repository carries the classification and quote-policy results linked above.
+The December development-machine evaluation also recorded system and voice probes. The public summary provides aggregate counts and timings for historical integration, browser, generated speech and provider-fallback checks. [December integration measurements](../results/metrics/integration_2026-12-07.json)
 
 ## 7. Run and inspect the demo
 

@@ -1,10 +1,14 @@
-# Insurance Sales Conversational RL Agent
+# INSUREMIND
 
-[Project specification](docs/project_specification.md)
+INSUREMIND is an academic prototype for text and voice insurance negotiation. It keeps track of
+the buyer’s needs, existing cover, limits and objections. A rules-based workflow handles direct
+requests, suitability and consent. Rules or PPO select eligible negotiation moves, and the system
+answers using documented terms or clearly labelled fictional prices. An optional LLM improves phrasing.
 
-Architecture: `UNDERSTAND -> STATE -> PPO(action) -> STRATEGY -> VERIFY -> GENERATE -> SIMULATE -> REWARD -> LEARN`.
-PPO chooses the action, the product engine controls eligible facts, and templates or a local LLM verbalize
-the assigned strategy. This is an academic prototype with synthetic products and simulated customers.
+- Follow the shared conversation engine, speech pipeline and PPO implementation in the [end-to-end technical guide](docs/end_to_end_guide.md).
+- Use the [presentation script and demo sequence](docs/presentation_script.md) to explain the project and its evaluation.
+- Review the design and training evidence in the [project specification](docs/project_specification.md), [model card](docs/model_card.md) and [experiments](docs/experiments.md).
+- Set up the paired phone app and optional local wording backup with the [Render deployment guide](docs/render_deployment.md) and [OpenRouter configuration](docs/openrouter_models.md).
 
 ## Windows Setup
 
@@ -431,6 +435,11 @@ on an entered written quote. A saved existing policy can include `top_up_basis` 
 where the source confirms continuation. The `state.family_negotiation` object and the existing
 decision and fact fields expose the evidence and outstanding confirmations for text and voice.
 Set `DEMO_FAMILY_NEGOTIATION_ONLY=1` when running `tests/demo_browser.cjs` to exercise this flow.
+
+The fixed adaptive-dialogue replay covered 29 buyer turns across three fictional sessions.
+Acceptance checks improved from 2/20 to 20/20, and repeated question wording went from four
+instances to zero. The replay checks amount roles, objections, evidence, pause and consent handling.
+The selected PPO checkpoint stayed fixed for this comparison. [Replay benchmark](results/family_negotiation/benchmark.json) · [Acceptance scenarios](tests/test_family_negotiation.py)
 
 In **Conversation**, ask **How much would ₹10 lakh of family health cover cost per month?**
 The assistant shows both monthly and annual estimates from the sandbox schedule, along with

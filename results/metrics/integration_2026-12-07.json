@@ -1,0 +1,45 @@
+{
+  "evaluation_date": "2026-12-07",
+  "scope": "Historical development-machine integration evaluation with generated speech and authored scenarios.",
+  "working_tree_changes": true,
+  "tests": {
+    "tests": 220,
+    "passed": 214,
+    "failures": 0,
+    "errors": 0,
+    "skipped": 6,
+    "seconds": 93.379
+  },
+  "native_tests": {
+    "tests": 6,
+    "passed": 4,
+    "failures": 2,
+    "errors": 0,
+    "skipped": 0,
+    "seconds": 1398.838
+  },
+  "voice": {
+    "cases": 12,
+    "exact_matches": 12,
+    "drafts_held": 4,
+    "incorrect_first_turn_financial_fields": 0,
+    "stop_requests_respected": 2,
+    "median_recognition_and_reply_seconds": 42.773,
+    "max_tone_wait_seconds": 1.6455
+  },
+  "local_llm": {
+    "cases": 6,
+    "attempted": 5,
+    "local_llm_accepted": 0,
+    "fallbacks": 5,
+    "verified": 6,
+    "attempt_median_wall_s": 4.084
+  },
+  "browser_voice_retry": {
+    "exit_code": 1,
+    "seconds": 232.334
+  },
+  "api_requests": 168,
+  "browser_workflows": 5,
+  "browser_passed": 4
+}

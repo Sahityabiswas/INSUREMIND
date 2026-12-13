@@ -25,6 +25,27 @@ Free web services sleep after 15 minutes without traffic. Opening the app wakes 
 
 ## Ollama backup on Render
 
+On the configured Windows laptop, double-click [Start Ollama Backup.cmd](../Start%20Ollama%20Backup.cmd).
+The launcher warms up Ollama, checks a test reply through the private relay, and applies the new
+relay address to the existing Render Free app. Startup can take a few minutes. Wait for **Ollama
+backup is ready**, then use the same phone link with **OpenRouter** selected. Keep the launcher
+window open and the laptop awake and online. Press Ctrl+C in the window to stop the backup.
+
+The launcher uses the saved Render CLI authorization or the `RENDER_API_KEY` environment variable.
+When it needs a valid key, it prompts for one with hidden input. [Render API key settings](https://dashboard.render.com/u/settings#api-keys)
+
+For a fresh Windows checkout, prepare the local Python environment from the [setup instructions](../README.md#windows-setup) and install Ollama and `cloudflared`. The launcher also accepts the Cloudflare executable at `.runtime/mobile/cloudflared-windows-amd64.exe`. Pull `qwen2.5:0.5b` using an Ollama server configured with `OLLAMA_MODELS` set to this checkout's `.runtime/models` directory. The launcher starts its own loopback Ollama instance from that cache.
+
+Create `.runtime/render-insuremind-service.json` with the Render service `id` and public HTTPS `url`. Save the existing phone pairing key in `.runtime/render-mobile-key`. Keep both files in the ignored runtime directory. Run the following from the repository root to check the installed components and saved Render authorization.
+
+```powershell
+& '.\Start Ollama Backup.cmd' --check
+```
+
+The launcher checks an authenticated relay and runs a sample wording request before reconnecting the service. A reachable relay can still return text that the conversation wording checks reject. In that case the backend retains the verified reply.
+
+### Manual setup
+
 Run Ollama on the laptop's loopback address with the chosen model installed. For a separate
 Ollama instance, set the relay's `INSUREMIND_OLLAMA_PORT` to that loopback port. Start
 `ollama_fallback_relay.py` with a random `INSUREMIND_OLLAMA_RELAY_KEY` and tunnel its loopback

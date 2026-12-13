@@ -77,6 +77,16 @@ The voice path measures recognition, optional tone analysis, response generation
 
 ## 4. Full negotiation walkthrough
 
+### Live adaptive walkthrough
+
+Choose **Family negotiation practice** in the scenario picker. Start with “I need health insurance for my family.” Confirm that hospital expenses are the main concern, then say “I already have ₹5 lakh cover, but I want ₹10 lakh.” The agent records the two amounts separately and uses the confirmed goal to guide the next question.
+
+Ask **“What will it cost?”** The practice quote is ₹2,400 per month. State a ₹2,000 monthly budget, ask what the higher price buys, and mention a competing ₹1,800 offer. On the **Decisions** panel, point to the retained coverage target, the budget, and the buyer-reported offer. The next step is to obtain comparable written terms before judging the offer. If the buyer asks why they should choose a policy, an illustrative co-pay calculation can show why the terms matter.
+
+Mention employer-provided cover and uncertainty about whether it continues after a job change. The agent can show the fictional ₹1,650 monthly super top-up, its ₹5 lakh supplemental limit and its ₹5 lakh annual aggregate deductible. A “yes” advances the comparison or quote review. The system needs evidence of compatible base cover and a suitable quote before it offers the separate application confirmation. [Technical walkthrough](end_to_end_guide.md#35-adaptive-family-health-dialogue) · [14-turn test transcript](../tests/test_family_negotiation.py)
+
+### Quote PPO walkthrough
+
 **Say**
 
 > I will now walk through a real replay of the trained policy in our fictional sandbox. The household has two adults and one child. The eldest adult is 35. They want ₹10 lakh of cover and can pay at most ₹2,000 each month.
@@ -162,11 +172,12 @@ PPO uses Generalized Advantage Estimation to estimate how much better or worse a
 | --- | --- |
 | `negotiation_ppo` | The trained quote policy selected the move. |
 | `negotiation_rules` | The deterministic quote policy selected the move. |
+| `adaptive_negotiation` | The family-health workflow selected the next confirmation, objection response, or evidence step. |
 | `deterministic_task` | The response engine used a planned fixed reply for the task. |
 | `llm` | A provider’s wording or approved opening passed the local checks. |
 | `llm_fallback` | A provider call was attempted and the verified response was retained after an error or rejection. |
 
-The browser’s **Decisions** view lets you point to the buyer constraints, allowed choices, selected move, and evidence. The provider and response route are separate fields. Local Ollama defaults to `llama3.2:3b` in the demo. The hosted configuration can use Ollama Cloud with `gemma4`, OpenAI or a compatible configured endpoint. The project calls those models for inference. Template wording can run with no provider key. [LLM configuration](../README.md#hosted-api-replies) · [Reply generation and route codes](../src/generation.py)
+The browser’s **Decisions** view shows the buyer constraints, allowed choices, selected move, and evidence. The provider and response route have separate fields. The paired phone app can use OpenRouter for eligible wording and a configured local Ollama relay as a backup. The evidence renderer supplies prices, terms and application checks. The local template mode runs with no provider key. [LLM configuration](../README.md#hosted-api-replies) · [Phone deployment and Ollama backup](render_deployment.md) · [Reply generation and route codes](../src/generation.py)
 
 ## 7. Where the evidence shows a stronger result
 
@@ -186,6 +197,8 @@ The browser’s **Decisions** view lets you point to the buyer constraints, allo
 | Mean strategic turns on harder cases | 1.571 | 1.571 | 2.429 |
 
 The current PPO resolved **24 additional hard cases**, an increase of **28.57 percentage points** in that replay. It also averaged **0.858 fewer strategic turns** than the earlier PPO. Against current rules it tied on hard-case resolution and turn count. The simulator treated a well-explained conflict, a respected pause and a suitable sandbox application as valid outcomes. This is a measure of scenario resolution. [Current negotiation report](../results/negotiation_quality/report.json) · [Earlier checkpoint replay](../results/negotiation_quality/legacy_comparison.json)
+
+For the later adaptive workflow, the same 29 fictional buyer turns passed **2/20 acceptance checks before** and **20/20 after** the dialogue changes. Repeated question wording fell from **four instances to zero**. These checks cover dialogue state and objection handling with fixed PPO weights. [Adaptive dialogue benchmark](../results/family_negotiation/benchmark.json)
 
 ### Language-understanding results
 
@@ -222,7 +235,9 @@ No head-to-head product benchmark or live-buyer sales study was part of this eva
 >
 > The next research step is to ask independent insurance advisors to write or score cases, then compare PPO and rules on that evidence. For voice, I would test volunteered recordings across accents and noise conditions and measure both confirmation accuracy and latency. A separate real-buyer study would be needed to assess perceived clarity, trust, and purchase behaviour.
 
-The detailed December voice and system logs accompany the local academic submission. [Voice evaluation methodology](voice.md#evaluation-and-evidence) · [Generated voice-turn evaluation script](../evaluate_voice_turns.py)
+The December integration summary records the aggregate test counts and voice timings used here. [December integration measurements](../results/metrics/integration_2026-12-07.json) · [Voice evaluation methodology](voice.md#evaluation-and-evidence) · [Generated voice-turn evaluation script](../evaluate_voice_turns.py)
+
+The later adaptive release passed its full 14-turn replay on the paired phone backend using the verified response route. The hosted voice session produced the same coverage-gap decision and returned a playable WAV for its reply. The headless browser microphone simulation returned no audio. Treat physical phone microphone capture as a separate demonstration check.
 
 ## 9. Closing statement
 

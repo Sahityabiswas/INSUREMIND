@@ -1,0 +1,130 @@
+{
+  "baseline_commit": "9bfc6088f89377cdd79f7859c81b01efb4367040",
+  "baseline": {
+    "cases": {
+      "full_example": {
+        "turns": 14,
+        "passed_checks": 1,
+        "total_checks": 10,
+        "moves": [
+          "initial_discovery_mask",
+          null,
+          null,
+          "compare_entered_quotes",
+          "budget_ceiling",
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null,
+          null
+        ]
+      },
+      "written_competitor": {
+        "turns": 5,
+        "passed_checks": 0,
+        "total_checks": 4,
+        "moves": [
+          "initial_discovery_mask",
+          null,
+          null,
+          "compare_entered_quotes",
+          null
+        ]
+      },
+      "revised_budget_and_exit": {
+        "turns": 10,
+        "passed_checks": 1,
+        "total_checks": 6,
+        "moves": [
+          "initial_discovery_mask",
+          null,
+          null,
+          "compare_entered_quotes",
+          "open_price_objection",
+          null,
+          null,
+          "clarify_price_priority",
+          "no_verified_premium_quote",
+          null
+        ]
+      }
+    },
+    "turns": 29,
+    "checks_passed": 2,
+    "checks_total": 20,
+    "repeated_questions": 4,
+    "pauses_respected": 0,
+    "refusals_respected": 1,
+    "unsupported_replies": 0,
+    "premature_applications": 0,
+    "evidence_review_steps": 0
+  },
+  "revised": {
+    "cases": {
+      "full_example": {
+        "turns": 14,
+        "passed_checks": 10,
+        "total_checks": 10,
+        "moves": [
+          "initial_discovery_mask",
+          "discover_cover",
+          "confirm_coverage_gap",
+          "compare_entered_quotes",
+          "clarify_flexibility",
+          "explain_value",
+          "request_competitor_terms",
+          "illustrate_claim_cost",
+          "review_evidence",
+          "verify_employer_cover",
+          "top_up_preview",
+          "compare_within_budget",
+          "review_top_up",
+          "review_pending_quote"
+        ]
+      },
+      "written_competitor": {
+        "turns": 5,
+        "passed_checks": 4,
+        "total_checks": 4,
+        "moves": [
+          "initial_discovery_mask",
+          "discover_cover",
+          "confirm_coverage_gap",
+          "compare_entered_quotes",
+          "compare_written_offer"
+        ]
+      },
+      "revised_budget_and_exit": {
+        "turns": 10,
+        "passed_checks": 6,
+        "total_checks": 6,
+        "moves": [
+          "initial_discovery_mask",
+          "discover_cover",
+          "confirm_coverage_gap",
+          "compare_entered_quotes",
+          "compare_entered_quotes",
+          "compare_entered_quotes",
+          "verify_claim",
+          "verify_discount",
+          "buyer_requested_pause",
+          null
+        ]
+      }
+    },
+    "turns": 29,
+    "checks_passed": 20,
+    "checks_total": 20,
+    "repeated_questions": 0,
+    "pauses_respected": 1,
+    "refusals_respected": 1,
+    "unsupported_replies": 0,
+    "premature_applications": 0,
+    "evidence_review_steps": 3
+  },
+  "method": "The same 29 prerecorded fictional buyer turns across three sessions used equivalent starting quote and household evidence, fixed PPO weights and template wording. Checks cover amount roles, objection handling, quote review, pause and refusal. Repeated questions are exact normalized question-text matches within a session."
+}
