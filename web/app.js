@@ -12,6 +12,7 @@ const scenarios = {
   family: {age: 35, budget: "low", profile: "FAMILY_ORIENTED", message: "I need health insurance for my family."},
   coverage: {age: 42, budget: "mid", profile: "LOYAL_TO_EXISTING_INSURER", message: "I already have a 5 lakh health policy. Do I need additional cover?"},
   price: {age: 29, budget: "low", profile: "PRICE_SENSITIVE", message: "I need family health insurance, but the premium is too expensive."},
+  "family-negotiation": {age: 35, budget: "unknown", profile: "FAMILY_ORIENTED", practice_scenario: "family_negotiation", message: "I need health insurance for my family."},
   rejection: {age: 35, budget: "mid", profile: "HESITANT", message: "No, I am not interested. Please stop."},
 };
 
@@ -125,7 +126,8 @@ function hideError() { $("#error-banner").hidden = true; }
 
 function settings() {
   return {age: Number($("#age").value), budget: $("#budget").value, profile: $("#profile").value,
-    policy: state.policy, generator: state.generator, pipeline: state.pipeline, nlp_backend: $("#nlp-backend").value};
+    policy: state.policy, generator: state.generator, pipeline: state.pipeline, nlp_backend: $("#nlp-backend").value,
+    ...(state.practiceScenario ? {practice_scenario: state.practiceScenario} : {})};
 }
 function setSettings(values) {
   $("#age").value = values.age;
@@ -134,6 +136,7 @@ function setSettings(values) {
   state.policy = values.policy;
   state.generator = values.generator;
   state.pipeline = values.pipeline || "text";
+  state.practiceScenario = values.practice_scenario || null;
   $("#nlp-backend").value = values.nlp_backend || "nb";
   updateSettings();
 }
@@ -265,6 +268,7 @@ async function newSession() {
 }
 
 function sourceName(response) {
+  if (response.source === "template" && response.decision_source === "adaptive_negotiation") return "Guided negotiation";
   if (response.source === "template" && response.decision_reason === "estimate_premium") return "Sandbox premium estimate";
   if (response.source === "template" && response.decision_reason === "explain_family_cover") return "Sandbox plan terms";
   if (response.negotiation_phrasing === "verified_opening") return "Quote-guided reply · LLM opening";
@@ -442,6 +446,14 @@ function renderInspector(entry) {
     if (response.llm_metrics?.total_tokens !== undefined) $("#runtime-trace").append(statePair("Hosted tokens", response.llm_metrics.total_tokens));
     if (response.decision_source === "buyer_request") $("#runtime-trace").append(statePair("Buyer question", response.decision_reason));
     if (response.decision_source === "negotiation") $("#runtime-trace").append(statePair("Negotiation step", response.decision_reason));
+    const negotiation = buyer.family_negotiation;
+    if (negotiation) {
+      if (negotiation.current_cover != null) $("#buyer-state").append(statePair("Buyer-stated existing cover", advisorMoney(negotiation.current_cover)));
+      if (negotiation.competitor_offer?.value != null) $("#runtime-trace").append(
+        statePair("Buyer-reported competitor premium", advisorBudgetLimit(negotiation.competitor_offer), true));
+      if (negotiation.unresolved_concerns.length) $("#runtime-trace").append(
+        statePair("Open buyer concerns", negotiation.unresolved_concerns.map(human).join(", ")));
+    }
     if (buyer.sales_focus) $("#runtime-trace").append(statePair("Current price concern", human(buyer.sales_focus)));
     if (buyer.price_concerns?.length) $("#runtime-trace").append(
       statePair("Recorded price concerns", buyer.price_concerns.map(human).join(" / ")));
@@ -542,10 +554,10 @@ function renderInspector(entry) {
       const reference = element("div", "fact-reference");
       const cover = product.display_sum_insured || product.sum_insured;
       const name = product.display_name || (product.insurer ? `${product.insurer} ${product.name} ${product.variant || ""}`.trim() : product.product_id);
-      reference.append(element("strong", "", `${name} / ${cover}`));
+      reference.append(element("strong", "", cover ? `${name} / ${cover}` : name));
       if (product.source === "sandbox_estimate" && product.monthly_inr != null) {
         reference.append(element("div", "", `${rupees.format(product.monthly_inr)} a month · ${rupees.format(product.annual_inr)} a year`),
-          element("div", "", `${rupees.format(product.deductible_inr)} annual deductible`),
+          element("div", "", product.deductible_display || `${rupees.format(product.deductible_inr)} annual deductible`),
           element("div", "", product.example_eldest_age == null ? "Simulated estimate" : "Example household · simulated estimate"));
         $("#fact-list").append(reference);
         continue;
@@ -801,6 +813,8 @@ const advisorTerms = {
   room: ["Room category", "text"],
   waiting: ["Waiting periods", "text"],
   exclusions: ["Exclusions", "text"],
+  claim_eligibility: ["Claim eligibility", "text"],
+  discount: ["Documented discount", "text"],
 };
 const quoteStatus = {
   matches_stated_limits: "Matches stated limits",
@@ -966,8 +980,12 @@ function renderSandboxTerms(details, quote, includeAmounts = false) {
     statePair("Quote ID and expiry", quote.quote_id + " / " + quote.expires_on, true),
     statePair("Annual premium", advisorMoney(quote.annual_inr)),
     statePair("Monthly installment (12 equal payments)", advisorMoney(quote.monthly_inr)));
+  if (quote.coverage_basis === "supplemental") details.append(
+    statePair("Supplemental benefit limit", advisorMoney(quote.cover_inr)),
+    statePair("Compatible combined cover", quote.combined_cover_inr == null ? "Base-cover evidence needed" : advisorMoney(quote.combined_cover_inr), true));
   for (const [field, term] of Object.entries(quote.terms)) {
-    details.append(statePair(advisorTerms[field][0].replace(/ \([₹%]\)$/, ""), advisorTerm(field, term), true));
+    const name = field === "deductible" && quote.coverage_basis === "supplemental" ? "Annual aggregate deductible" : advisorTerms[field][0].replace(/ \([₹%]\)$/, "");
+    details.append(statePair(name, advisorTerm(field, term), true));
   }
 }
 
@@ -1055,6 +1073,10 @@ async function saveAdvisorForm(event, operation, quoteForm) {
     for (const field of ["insurer", "plan", "quote_id", "expires_on", "underwriting", "conditions"]) data[field] = values.get(field);
     for (const field of ["cover_inr", "annual_inr", "monthly_inr"]) data[field] = values.get(field) ? Number(values.get(field)) : null;
     data.profile_checked = values.has("profile_checked");
+    if (values.has("competitor")) data.comparison_role = "competitor";
+  } else if (values.get("top_up_clause")?.trim()) {
+    data.top_up_basis = {clause: values.get("top_up_clause").trim(), independent: values.has("independent_cover"),
+      continuation_verified: values.has("continuation_verified")};
   }
   submit.disabled = true;
   advisorMessage("");
@@ -1325,7 +1347,7 @@ $("#show-results").onclick = () => {$("#results-pipeline").value = state.session
 $$("[data-scenario]").forEach((button) => {button.onclick = async () => {
   if (!await confirmReset()) return;
   const scenario = scenarios[button.dataset.scenario];
-  setSettings({...settings(), ...scenario});
+  setSettings({...settings(), practice_scenario: null, ...scenario});
   if (await newSession()) {
     $$("[data-scenario]").forEach((node) => {node.classList.toggle("selected", node === button);});
     await setView("conversation"); setPanel("chat");

@@ -414,6 +414,24 @@ The browser also shows the time from requesting audio to playback starting.
 
 ### Sandbox quote to application
 
+Choose **Family negotiation practice** in the scenario picker to start with a fictional family
+and a ₹2,400 monthly standalone quote. Say you already have ₹5 lakh of cover and want ₹10 lakh
+in total. Ask about the premium, state a ₹2,000 monthly budget, and mention a ₹1,800 competitor
+offer. Ask what the higher price buys and what happens to your employer cover if you change jobs.
+The agent treats the competitor price as buyer-reported until a written quote is saved in **Advisor**.
+The fictional family super top-up lists ₹5 lakh of supplemental benefits, a ₹5 lakh annual
+aggregate deductible, and ₹1,650 monthly or ₹19,800 annually. The quote needs evidence of a
+compatible ₹5 lakh base policy for the same household before INSUREMIND counts the two layers together.
+Use the existing quote review and explicit confirmation in Advisor to submit a sandbox application.
+
+`POST /api/sessions` accepts `practice_scenario: family_negotiation` or `family_negotiation_written`
+for a fictional competitor quote available during comparison. Use `comparison_role: competitor`
+on an entered written quote. A saved existing policy can include `top_up_basis` with its source
+`clause`, whether the base cover is `independent` of employment, and `continuation_verified`
+where the source confirms continuation. The `state.family_negotiation` object and the existing
+decision and fact fields expose the evidence and outstanding confirmations for text and voice.
+Set `DEMO_FAMILY_NEGOTIATION_ONLY=1` when running `tests/demo_browser.cjs` to exercise this flow.
+
 In **Conversation**, ask **How much would ₹10 lakh of family health cover cost per month?**
 The assistant shows both monthly and annual estimates from the sandbox schedule, along with
 the annual deductible for each option. With household details missing, it labels the figures

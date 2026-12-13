@@ -11,7 +11,12 @@ from .advisor_case import (
 from .agents import rule_policy
 from .buyer_preferences import deductible_limit, deductible_preference
 from .common import ACTIONS, PROFILES
+from .entities import payment_period
 from .generation import ResponseGenerator
+from .family_negotiation import (
+    ALTERNATIVE, BUYER_REFUSAL, PRICE_RESISTANCE, PRACTICE_CASE, VALUE,
+    FamilyNegotiation, competing_offer, format_cover, move,
+)
 from .dialogue_flow import (
     NEGOTIATION_TASKS, PRICE_OBJECTION, DiscoveryFlow, amount_answer, asked_question, buyer_question,
     negotiation_step, spending_ceiling, spending_target,
@@ -22,9 +27,10 @@ from .negotiation_policy import (
     build_strategy, encode_quote_strategy, rule_strategy,
 )
 from .sales_phrases import PAUSE_PHRASES
+from .spoken_numbers import normalize_english_numbers
 from .sandbox_insurer import (
     PLAN_TERMS, PRICE_ESTIMATE, PRICE_QUESTION, SALES_TASK, SandboxSales, application_intent, family_cover_terms,
-    normalized, premium_estimate, premium_requested, price_concerns, requested_term,
+    household_input_error, normalized, premium_estimate, premium_requested, price_concerns, requested_term,
 )
 from .sim_env import action_mask
 from .state_products import (
@@ -37,7 +43,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 class ConversationSession:
     def __init__(self, policy="ppo", generator="template", profile="HESITANT", age=None, budget="unknown",
                  checkpoint=None, predictor=None, nlp_backend=None, *, sales_phrases=True, negotiation_state=True,
-                 strategic_negotiation=None, quote_checkpoint=None):
+                 strategic_negotiation=None, quote_checkpoint=None, practice_scenario=None):
         if policy not in ("ppo", "rule") or profile not in PROFILES:
             raise ValueError("Invalid policy or customer profile")
         self.policy_name = policy
@@ -85,12 +91,19 @@ class ConversationSession:
         self.last_sandbox_cover = None
         self.advisor = AdvisorCase()
         self.sandbox = SandboxSales(self.advisor)
+        self.family_negotiation = FamilyNegotiation()
+        self.practice_scenario = practice_scenario
+        self.last_price_period = "monthly" if practice_scenario else "unknown"
+        self.last_family_move = None
         self.sales_focus = None
         self.buyer_price_concerns = {}
         self.deductible_limit = None
         self.deductible_preference = None
         self.sandbox_quote_discussed = False
         self.buyer_concerns = {}
+        if practice_scenario in (PRACTICE_CASE, PRACTICE_CASE + "_written"):
+            self.health_profile = {"adults": 2, "children": 1, "eldest_age": 35}
+            self.sandbox.seed_practice(self.advisor_context())
 
     def discovery_context(self):
         return {"need": self.need, "age": self.age, "existing": self.existing, "budget": self.budget}
@@ -104,7 +117,10 @@ class ConversationSession:
                 "objections": list(self.buyer_concerns), "questions_asked": list(self.agent_questions),
                 "closed": self.closed, "sales_focus": self.sales_focus,
                  "deductible_limit": self.deductible_limit, "deductible_preference": self.deductible_preference,
-                 "price_concerns": list(self.buyer_price_concerns)}
+                "price_concerns": list(self.buyer_price_concerns),
+                "current_cover": self.family_negotiation.current_cover,
+                "cover_source": self.family_negotiation.cover_source,
+                "employer_continuation": self.family_negotiation.continuation}
 
     def prepare_turn(self, text, acoustic=None):
         """Build the same observable state for live inference and voice-policy training."""
@@ -120,9 +136,13 @@ class ConversationSession:
         pause = cues["sales_pause"] if live else None
         question = buyer_question(text) if live else None
         stop = entities["stop_requested"]
+        family_turn = live and (self.need == "FAMILY_HEALTH" or "FAMILY_HEALTH" in entities["needs"])
+        stop = stop or bool(family_turn and BUYER_REFUSAL.fullmatch(normalized(text)))
+        external_offer = family_turn and competing_offer(text)
         deductible = deductible_limit(text, answering=self.pending_agent_question == "deductible_limit") if live and not stop else None
         deductible_change = deductible_preference(text, deductible) if live and not stop else None
-        ceiling = (spending_ceiling(text, self.premium_budget, self.pending_agent_question, include_span=bool(deductible))
+        budget_text = normalize_english_numbers(text) if family_turn and deductible is None else text
+        ceiling = (spending_ceiling(budget_text, self.premium_budget, self.pending_agent_question, include_span=bool(deductible))
                     if (live or self.negotiation_state) and not stop else None)
         if deductible and ceiling and ceiling.get("start") == deductible["start"]:
             ceiling = None
@@ -137,6 +157,8 @@ class ConversationSession:
             negotiation, priority = negotiation_step(
                 text, cues, question, self.price_priority, ceiling, awaiting_priority=self.awaiting_price_priority
             )
+            if external_offer:
+                negotiation, priority = "compare_external_offer", None
             if target and not (negotiation or question or cues["payment_question"]):
                 negotiation = "budget_target"
             if priority:
@@ -180,6 +202,16 @@ class ConversationSession:
                 setattr(self, "existing" if name == "existing_coverage" else name, entities[name])
         if entities["age"] is not None:
             self.age = entities["age"]
+        previous_cover_target = self.discovery.coverage
+        explicit_cover, existing_values = (None, set())
+        if family_turn and not (stop or pause):
+            explicit_cover, existing_values = self.family_negotiation.observe(text, self.pending_agent_question, self.last_price_period)
+            if ceiling and ceiling["period"] == "unknown" and self.last_price_period != "unknown" and PRICE_RESISTANCE.search(text):
+                ceiling = {**ceiling, "period": self.last_price_period}
+            if (external_offer and self.practice_scenario == PRACTICE_CASE + "_written"
+                    and self.family_negotiation.competitor and self.family_negotiation.competitor["value"] == 1800
+                    and not any(item.get("comparison_role") == "competitor" for item in self.advisor.quotes.values())):
+                self.sandbox.seed_practice_competitor(self.advisor_context())
         if not stop:
             if target:
                 self.preferred_premium_budget = target
@@ -187,7 +219,10 @@ class ConversationSession:
                 self.premium_budget = dict(ceiling)
                 self.amount_context = {key: ceiling[key] for key in ("value", "kind", "period")}
             cover = [a for a in entities["amounts"] if a["kind"] == "coverage" and a["currency"] != "other"
+                     and a["value"] not in existing_values
                      and (not deductible or not a["start"] <= deductible["start"] < a["end"])]
+            if external_offer:
+                cover = []
             if (len(cover) == 1 and not comparing and not question and not cues["payment_question"]
                     and entities["existing_coverage"] == "unknown"):
                 self.discovery.coverage = cover[0]["value"]
@@ -200,6 +235,12 @@ class ConversationSession:
             if answered:
                 understanding.update(intent="PRODUCT_INQUIRY", intent_conf=None, objection="NONE", objection_conf=None)
                 sources.update(intent="guided_answer", objection="guided_answer")
+        if external_offer:
+            self.discovery.coverage = previous_cover_target
+        if explicit_cover is not None and negotiation != "compare_lower_cover":
+            self.discovery.coverage = explicit_cover
+            if not ceiling:
+                self.amount_context = {"value": explicit_cover, "kind": "coverage", "period": "unknown"}
         if deductible_change and self.need == "FAMILY_HEALTH":
             self.deductible_preference = deductible_change
             if deductible_change == "flexible":
@@ -242,7 +283,7 @@ class ConversationSession:
                 guided_task = self.discovery.task(self.discovery_context())
                 if guided_task:
                     task, decision_reason = guided_task, "guided_discovery"
-            if pause and not cues["payment_question"]:
+            if pause:
                 task, decision_reason = pause, "buyer_requested_pause"
         reference = None
         requested_reference = False
@@ -305,6 +346,11 @@ class ConversationSession:
         if sandbox_active and not (stop or pause or requested_reference):
             sales = self._sandbox_turn(text, cues, question, negotiation, sales_intent, focus,
                                        focus_followup, is_price_objection, ceiling, priority)
+        guided_intake = self.discovery.active and task and task.startswith("discovery_")
+        if family_turn and self.need == "FAMILY_HEALTH" and not (stop or pause or requested_reference or compare_gaps
+                                                                 or guided_intake or sales_intent or task == REFERENCE_TASK):
+            sales = self._family_sales(text, sales, ceiling, explicit_cover, existing_values, previous_health_profile,
+                                       cues["payment_question"], cues["ready_to_proceed"])
         answering_estimate = (self.pending_sandbox_estimate is not None and not question and not negotiation
                               and self.health_profile != previous_health_profile)
         counteroffer = cues["payment_question"] and re.search(r"\b(?:can|could|would) you (?:do|match|offer)\b", text, re.I)
@@ -363,13 +409,17 @@ class ConversationSession:
         state["extracted_entities"] = entities
         state["premium_budget"] = self.premium_budget
         state["preferred_premium_budget"] = self.preferred_premium_budget
-        if active_negotiation:
+        if active_negotiation or sales and sales.get("adaptive"):
             state["sales_focus"] = focus
             state["price_concerns"] = list(dict.fromkeys([*self.buyer_price_concerns, *current_concerns]))
             state["deductible_limit"] = self.deductible_limit
             state["deductible_preference"] = self.deductible_preference
         if sales:
             state["sandbox_sales"] = sales
+        if family_turn:
+            state["family_negotiation"] = self.family_negotiation.snapshot(self.pending_agent_question)
+            state["family_goal_opening"] = (task == "initial_discovery" and self.discovery.coverage is None
+                                            and self.family_negotiation.goal is None)
         if self.price_priority:
             state["price_priority"] = self.price_priority
         if task == "compare_lower_cover":
@@ -417,7 +467,7 @@ class ConversationSession:
                       "compare_external_terms": "COMPARE_OPTIONS", PLAN_TERMS: "EXPLAIN_PRODUCT",
                       PRICE_ESTIMATE: CLARIFY if sales.get("above_limit") or sales.get("asking_only") else "COMPARE_OPTIONS",
                       PRICE_QUESTION: CLARIFY}.get(
-                          sales["step"], "FOLLOW_UP")
+                          sales["step"], CLARIFY if sales.get("adaptive") and sales.get("question") else "FOLLOW_UP")
             mask = [action == candidate for candidate in ACTIONS]
         elif task in (REFERENCE_TASK, WRITTEN_QUOTES):
             offer_count = len(written_options) if task == WRITTEN_QUOTES else len(reference["facts"])
@@ -439,8 +489,93 @@ class ConversationSession:
                 "decision_reason": decision_reason, "understanding": understanding,
                 "raw_understanding": raw_understanding, "turn": self.turn, "owner": self,
                 "strategy_candidates": candidates, "strategy_context": strategy_context,
-                "hold_application": bool(sandbox_active and (stop or pause or is_price_objection
-                                                                 or sales_intent in ("review", "hold")))}
+                "hold_application": bool(sandbox_active and (stop or pause or is_price_objection or external_offer
+                                                                 or sales_intent in ("review", "hold")
+                                                                 or sales and sales["step"] in ("decline_review", "decline_alternative",
+                                                                                                 "review_matching_quote", "review_pending_quote")))}
+
+    def _family_sales(self, text, existing_decision, ceiling, explicit_cover, existing_values, previous_profile,
+                      payment_question, ready):
+        tracker, pending = self.family_negotiation, self.pending_agent_question
+        review = self.advisor.review(self.advisor_context())
+        if (competing_offer(text) and tracker.competitor is None
+                and not any(item.get("comparison_role") == "competitor" for item in review["quotes"])):
+            return existing_decision
+        if pending == PRICE_QUESTION and not competing_offer(text) and not payment_question:
+            return existing_decision
+        if (not ceiling and tracker.competitor is None and (self.strategic_negotiation or self.advisor.sandbox_quotes)
+                and len(review["quotes"]) > 1 and PRICE_OBJECTION.search(text) and VALUE.search(text)):
+            # Keep an eligible, documented price trade-off in the trained policy's action set.
+            return existing_decision
+        contextual = tracker.select(text, pending, review, comparison_period=self.last_price_period,
+                                    ceiling_changed=bool(ceiling))
+        if contextual:
+            return contextual
+        if explicit_cover is not None and existing_values and not payment_question:
+            current = tracker.current_cover
+            existing_label, target_label = format_cover(current), format_cover(explicit_cover)
+            fact = {"display_name": "Buyer-stated coverage", "source": "buyer_reported", "current_cover": existing_label,
+                    "coverage_target": target_label}
+            return move("confirm_coverage_gap", f"You’ve told me your current cover is {existing_label} and your target is {target_label} in total. "
+                        "Shall we check where extra protection would help before replacing any existing cover?",
+                        question="coverage_gap_review", facts=[fact])
+        wants_alternative = (ALTERNATIVE.search(text) or pending == "employer_continuation" and tracker.continuation == "unconfirmed"
+                             or tracker.cover_source == "employer" and PRICE_RESISTANCE.search(text)
+                             or self.last_family_move == "confirm_affordable_budget" and bool(ceiling)
+                             or pending in PROFILE_QUESTIONS and self.last_family_move == "top_up_preview" and previous_profile != self.health_profile)
+        if wants_alternative or pending == "alternative_review" and tracker.answer == "yes":
+            cap = review["buyer"].get("premium_budget") or {}
+            if PRICE_RESISTANCE.search(text) and cap.get("period") not in ("monthly", "annual"):
+                return move("confirm_affordable_budget", "Let’s keep the comparison within an amount that works for your family. "
+                            "What amount can you comfortably spend per month or per year?", question="budget")
+            return self._top_up_reply(review["buyer"], written=pending == "alternative_review" and tracker.answer == "yes",
+                                      price_revisited=pending == "alternative_review" and bool(PRICE_RESISTANCE.search(text)))
+        if pending == "coverage_gap_review" and tracker.answer == "yes" and not payment_question:
+            return move("review_existing_cover", "We can compare the current and proposed terms for the family members you want covered. "
+                        "Do you have the existing benefit schedule to check?", question="existing_policy_evidence")
+        if ready:
+            return tracker.review_move(review)
+        return existing_decision
+
+    def _top_up_reply(self, buyer, *, written, price_revisited):
+        cap = buyer.get("premium_budget") or {}
+        option = self.sandbox.top_up_option(buyer, written=written)
+        budget_price = option.get("monthly_inr" if cap.get("period") == "monthly" else "annual_inr")
+        if cap.get("period") in ("monthly", "annual") and cap.get("currency") != "other" and budget_price > cap.get("value", float("inf")):
+            return move("respect_firm_limit", "The sandbox top-up exceeds your stated premium limit. We can keep your coverage goal and look only at options within your budget.")
+        threshold = option.get("deductible_inr") or option["terms"]["deductible"]["value"]
+        option["deductible_display"] = f"{format_cover(threshold)} annual aggregate deductible"
+        if price_revisited and cap.get("period") in ("monthly", "annual") and cap.get("currency") != "other":
+            return move("compare_within_budget", f"We can set the higher-priced option aside. The fictional top-up lists ₹{option['monthly_inr']:,} a month "
+                        f"or ₹{option['annual_inr']:,} a year, within your stated limit. It has a {option['deductible_display']}. "
+                        "Would you like to review whether that deductible works with your existing cover?",
+                        question="alternative_review", facts=[option])
+        opening = (f"The fictional family super top-up provides {format_cover(option['cover_inr'])} of supplemental cover "
+                   f"above a {option['deductible_display']} on eligible expenses. ")
+        opening += f"The sandbox schedule lists ₹{option['monthly_inr']:,} a month or ₹{option['annual_inr']:,} a year. "
+        if "quote_id" in option:
+            if option["combined_cover_inr"] is None:
+                review = "We still need documents showing which family members and eligible expenses the base cover protects. "
+            else:
+                review = "The saved base-cover terms support reviewing both layers together. "
+            return move("review_top_up", opening + review + "Would you like to review the written terms together?",
+                        question="quote_review", facts=[option])
+        question = None
+        if not all(field in self.health_profile and self.health_profile[field] is not None for field in ("adults", "children")):
+            question = "household"
+            follow_up = "How many adults and children would you want to cover?"
+        elif self.health_profile.get("eldest_age") is None:
+            question = "eldest_age"
+            follow_up = "How old is the oldest adult to be covered?"
+        elif household_input_error(self.health_profile):
+            eligibility = {"display_name": "Fictional family plan eligibility", "source": "sandbox_estimate",
+                           "eligible_eldest_age": [18, 64]}
+            return move("top_up_ineligible", "This fictional top-up supports one or two adults, up to two eligible children, "
+                        "and an oldest adult aged 18 to 64. The household details you gave are outside those limits.", facts=[eligibility])
+        else:
+            question = "alternative_review"
+            follow_up = "Would you like to check this alongside a standalone option and verify the base cover it would rely on?"
+        return move("top_up_preview", opening + follow_up, question=question, facts=[option])
 
     def _sandbox_turn(self, text, cues, question, negotiation, intent, focus, focus_followup, price, ceiling, priority):
         review = self.advisor.review(self.advisor_context())
@@ -508,7 +643,7 @@ class ConversationSession:
         elif task == WRITTEN_QUOTES:
             decision_source = "written_quotes"
         elif task == SALES_TASK:
-            decision_source = "sandbox_sales"
+            decision_source = "adaptive_negotiation" if state["sandbox_sales"].get("adaptive") else "sandbox_sales"
         elif decision_reason == "guided_discovery":
             decision_source = "guided_workflow"
         elif task in PAUSE_PHRASES:
@@ -549,6 +684,16 @@ class ConversationSession:
                     next_question = chosen
         if task == SALES_TASK and decision_reason == PRICE_QUESTION:
             next_question = PRICE_QUESTION
+        if result["validation"]["ok"] and not result["fallback_rephrased"]:
+            if decision_source == "adaptive_negotiation":
+                next_question = state["sandbox_sales"]["question"]
+                self.last_family_move = decision_reason
+                strategy_trace = {"negotiation_move": decision_reason, "allowed_negotiation_moves": {action: decision_reason}}
+            elif state.get("family_goal_opening") and "?" in result["text"]:
+                next_question = "protection_goal"
+            if any(fact.get("monthly_inr") is not None for fact in result["facts"]) and self.last_price_period == "unknown":
+                buyer_period = (self.premium_budget or {}).get("period") or payment_period(text)
+                self.last_price_period = buyer_period if buyer_period in ("monthly", "annual") else "monthly"
         self.pending_sandbox_estimate = None
         if (task == SALES_TASK and decision_reason == PRICE_ESTIMATE
                 and result["validation"]["ok"] and not result["fallback_rephrased"]):
@@ -576,6 +721,8 @@ class ConversationSession:
             self.sandbox_quote_discussed = False
             self.sandbox.revoke_if_changed(self.advisor_context())
         self.pending_agent_question = next_question
+        if "family_negotiation" in state:
+            state["family_negotiation"] = self.family_negotiation.snapshot(next_question)
         if next_question:
             self.agent_questions[next_question] = None
             self.last_agent_question = next_question

@@ -9,7 +9,7 @@
   <link rel="stylesheet" href="styles.css">
   <script src="vendor/lucide.min.js" defer></script>
   <script src="audio.js" defer></script>
-  <script src="app.js?v=cloud6" defer></script>
+  <script src="app.js?v=cloud7" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -62,10 +62,11 @@
         <button class="button apply-profile" id="apply-profile" type="submit" disabled><i data-lucide="check"></i>Apply profile</button>
       </form>
       <section class="scenario-section">
-        <div class="section-heading"><h3>Scenarios</h3><span class="tiny-label">04</span></div>
+        <div class="section-heading"><h3>Scenarios</h3></div>
         <button class="scenario selected" data-scenario="family"><i data-lucide="users-round"></i><span><strong>Family health</strong><small>35 years / Low budget</small></span><i data-lucide="chevron-right"></i></button>
         <button class="scenario" data-scenario="coverage"><i data-lucide="shield"></i><span><strong>Already insured</strong><small>42 years / Medium budget</small></span><i data-lucide="chevron-right"></i></button>
         <button class="scenario" data-scenario="price"><i data-lucide="wallet"></i><span><strong>Price concern</strong><small>29 years / Low budget</small></span><i data-lucide="chevron-right"></i></button>
+        <button class="scenario" data-scenario="family-negotiation"><i data-lucide="message-square"></i><span><strong>Family negotiation practice</strong><small>Fictional quote and top-up</small></span><i data-lucide="chevron-right"></i></button>
         <button class="scenario" data-scenario="rejection"><i data-lucide="hand"></i><span><strong>Respectful exit</strong><small>Explicit rejection</small></span><i data-lucide="chevron-right"></i></button>
       </section>
       <div class="checkpoint-note"><i data-lucide="database"></i><div><strong id="checkpoint-name">Voice-trained PPO</strong><span id="checkpoint-path">Checking artifacts</span></div></div>
@@ -139,6 +140,7 @@
             <summary>Add a written quote</summary>
             <form id="written-quote-form" class="advisor-form">
               <p>Use the figures on the insurer or broker’s written quote. The advisor will verify its source.</p>
+              <label><input name="competitor" type="checkbox"> This is a competing quote</label>
               <div class="advisor-fields">
                 <label>Insurer<input name="insurer" required maxlength="90"></label>
                 <label>Plan<input name="plan" required maxlength="90"></label>
@@ -162,6 +164,9 @@
               <label>Current policy document<input name="document" required maxlength="160" placeholder="Document title or version"></label>
               <p>Use the page or clause shown on the policy. Leave unknown terms blank.</p>
               <div id="existing-term-fields"></div>
+              <label>Compatible base-cover source clause<input name="top_up_clause" maxlength="160" placeholder="Optional documented top-up compatibility"></label>
+              <label><input name="independent_cover" type="checkbox"> The documented base cover is independent of employment</label>
+              <label><input name="continuation_verified" type="checkbox"> The source confirms continuing base cover</label>
               <button class="button primary" type="submit">Save existing policy terms</button>
             </form>
           </details>

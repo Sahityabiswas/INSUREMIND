@@ -50,6 +50,20 @@
       }
     },
     "sales_focus": {"enum": ["payment", "value", "competing_quote", "deductible", null]},
+    "family_negotiation": {
+      "type": "object",
+      "properties": {
+        "current_cover": {"type": ["number", "null"], "exclusiveMinimum": 0},
+        "protection_goal": {"type": ["string", "null"]},
+        "cover_source": {"enum": ["employer", null]},
+        "employer_continuation": {"enum": ["reported_continuing", "unconfirmed", null]},
+        "competitor_offer": {"type": ["object", "null"], "properties": {"value": {"type": "number"}, "period": {"enum": ["monthly", "annual", "unknown"]}, "currency": {"enum": ["INR", "unspecified", "other"]}, "source": {"const": "buyer_reported"}}},
+        "budget_flexibility": {"enum": ["firm", "consider_with_evidence", null]},
+        "review_interest": {"type": "boolean"},
+        "unresolved_concerns": {"type": "array", "items": {"type": "string"}},
+        "pending_confirmation": {"type": ["string", "null"]}
+      }
+    },
     "price_concerns": {"type": "array", "items": {"enum": ["payment", "value", "competing_quote", "deductible"]}, "uniqueItems": true},
     "deductible_preference": {"enum": ["lower", "flexible", null]},
     "deductible_limit": {

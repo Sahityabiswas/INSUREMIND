@@ -86,7 +86,7 @@ def spending_ceiling(text, pending=None, previous_question=None, *, include_span
     prefix = re.search(
         r"\b(?:(?:i|we) can (?:only )?(?:spend|pay|afford)|(?:i|we) (?:can't|cannot) "
         r"(?:spend|pay|afford) (?:more than|over)|(?:my|our) "
-        r"(?:(?:monthly|annual|yearly) )?(?:premium )?(?:budget|limit|ceiling|max(?:imum)?) (?:is|of)"
+        r"(?:(?:firm|strict|hard) )?(?:(?:monthly|annual|yearly) )?(?:premium )?(?:budget|limit|ceiling|max(?:imum)?) (?:is|of)"
         r"|(?:stay|keep (?:it|the premium)) (?:under|below|within))\s+"
         r"(?:up to |at most |no more than |a maximum of |under |around )?(?:\u20b9|rs\.?|inr|[$€£]|usd|eur|gbp)?\s*",
         text, re.I,
@@ -94,9 +94,10 @@ def spending_ceiling(text, pending=None, previous_question=None, *, include_span
     match = AMOUNT.match(text, prefix.end()) if prefix else None
     if match and re.search(r"\b(?:if|suppose|imagine)\b[^.!?]*$", text[:prefix.start()], re.I):
         return None
-    correction = pending and period != "unknown" and re.match(r"\s*(?:make that|actually)[, ]+", text, re.I)
+    revision = r"(?:(?:actually[, ]+)?make that|actually)[, ]+"
+    correction = pending and period != "unknown" and re.match(rf"\s*{revision}", text, re.I)
     if not match and (previous_question == "budget" or correction):
-        first = re.match(r"\s*(?:(?:make that|actually)[, ]+|up to |at most )?(?:\u20b9|rs\.?|inr|[$€£]|usd|eur|gbp)?\s*", text, re.I)
+        first = re.match(rf"\s*(?:{revision}|up to |at most )?(?:\u20b9|rs\.?|inr|[$€£]|usd|eur|gbp)?\s*", text, re.I)
         answer = AMOUNT.match(text, first.end())
         if answer and (not text[answer.end():].strip(" .!") or period != "unknown") and "?" not in text:
             match = answer

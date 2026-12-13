@@ -582,10 +582,13 @@ def buyer_amount_for_validation(state):
 
 def verified_fallback(action, facts, state, history, customer_text, wording=()):
     task = state.get("dialogue_task")
+    if task == "initial_discovery" and state.get("family_goal_opening"):
+        return "Is protecting your family from unexpected hospital expenses your main priority?", False
     if task == REFERENCE_TASK:
         return reference_reply(state["insurer_reference"]), False
     if task == SALES_TASK:
-        reply = sales_reply(state["sandbox_sales"], facts)
+        decision = state["sandbox_sales"]
+        reply = decision["text"] if decision.get("adaptive") else sales_reply(decision, facts)
         if validate_response(reply, facts, history, customer_text, task, live=True)["ok"]:
             return reply, False
         return "You can review those details in the Advisor workspace.", True
@@ -720,6 +723,8 @@ def openrouter_step(action, state):
     task = state.get("dialogue_task")
     if task == STRATEGY_TASK:
         step = state["quote_strategy"]["move"]
+    elif task == SALES_TASK and state["sandbox_sales"].get("wording"):
+        step = state["sandbox_sales"]["wording"]
     else:
         step = task or state.get("buyer_question") or action
     concern = state.get("sales_focus")
@@ -787,7 +792,10 @@ class ResponseGenerator:
         error_detail, rejection_reasons, rejection_details = None, [], {}
         hybrid_routing = self.provider == "hybrid" or self.provider in HOSTED_GENERATORS
         openrouter = self.provider == "openrouter"
-        sandbox_facts_only = task == SALES_TASK and state["sandbox_sales"]["step"] in (PRICE_ESTIMATE, PLAN_TERMS)
+        sales_decision = state.get("sandbox_sales") or {}
+        adaptive = sales_decision.get("adaptive", False)
+        adaptive_wording = bool(adaptive and sales_decision.get("wording"))
+        sandbox_facts_only = sales_decision.get("step") in (PRICE_ESTIMATE, PLAN_TERMS) or adaptive and not adaptive_wording
         openrouter_framing = (openrouter and action != "RESPECT_REJECTION" and task not in PAUSE_PHRASES
                               and not sandbox_facts_only)
         if self.sales_phrases:
@@ -804,10 +812,13 @@ class ResponseGenerator:
         reason = {REFERENCE_TASK: "published_insurer_reference", WRITTEN_QUOTES: "entered_written_quote",
                   STRATEGY_TASK: "quote_guided_negotiation", SALES_TASK: "sandbox_sales_workflow"}.get(
             task, "structured_buyer_step" if route == "deterministic_task" else "template_mode")
+        if adaptive:
+            reason = "adaptive_family_negotiation"
         llm_start, llm_seconds, metrics = None, 0.0, {}
         router_trace = {}
         openings = (negotiation_openings(state, history)
-                    if self.sales_phrases and task == STRATEGY_TASK and self.provider not in ("template", "openrouter") and not recovered
+                    if self.sales_phrases and (task == STRATEGY_TASK or adaptive_wording)
+                    and self.provider not in ("template", "openrouter") and not recovered
                     else {})
         attempt_llm = openrouter_framing if openrouter else attempt_llm or bool(openings)
         if attempt_llm:

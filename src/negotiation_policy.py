@@ -32,6 +32,8 @@ def _comparison(quotes, period, lower_cover_allowed):
     price = "monthly_inr" if period == "monthly" else "annual_inr"
     priced = [quote for quote in quotes if quote[price] is not None]
     for first, second in combinations(priced, 2):
+        if first.get("coverage_basis") != second.get("coverage_basis"):
+            continue
         cheaper, dearer = sorted((first, second), key=lambda q: q[price])
         if (dearer["coverage_fit"] is not True or cheaper["budget_fit"] is not True
                 or cheaper[price] >= dearer[price]):

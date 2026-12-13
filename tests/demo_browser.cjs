@@ -54,6 +54,32 @@ async function main() {
     }
     await page.waitForFunction(() => !document.querySelector("#message").disabled);
   }
+  async function checkFamilyNegotiation() {
+    await page.locator("[data-scenario='family-negotiation']").click();
+    await page.waitForFunction(() => state.session?.settings.practice_scenario === "family_negotiation" && !state.busy);
+    const first = await send("I need health insurance for my family.");
+    assert.equal(first.response.asked_question, "protection_goal");
+    await send("Yes, that's my main concern.");
+    const gap = await send("I already have ₹5 lakh coverage, but I want ₹10 lakh.");
+    assert.equal(gap.response.state.coverage_target, 1000000);
+    assert.equal(gap.response.state.family_negotiation.current_cover, 500000);
+    await noOverflow();
+    await page.setViewportSize({width: 390, height: 844});
+    await send("Yes, but what will it cost?");
+    await send("₹2,400 is too expensive. My budget is ₹2,000.");
+    const compare = await send("Another company is offering the same coverage for ₹1,800.");
+    assert.equal(compare.response.state.coverage_target, 1000000);
+    assert.equal(compare.response.state.family_negotiation.competitor_offer.value, 1800);
+    assert.equal(compare.response.decision_reason, "request_competitor_terms");
+    const alternative = await send("Could we look at a super top-up?");
+    assert.match(alternative.response.text, /₹1,650.*₹19,800/);
+    assert.match(alternative.response.text, /₹5 lakh annual aggregate deductible/);
+    assert((await page.locator(".message-source").allTextContents()).includes("Guided negotiation"));
+    await noOverflow();
+    assert.deepStrictEqual(errors, [], "No browser JavaScript or asset errors");
+    console.log("PASS adaptive family negotiation on desktop and mobile widths");
+  }
+
   async function checkPremiumEstimate() {
     const example = await send("I need family health insurance. What is the monthly premium for 10 lakh cover?");
     assert.equal(example.response.decision_reason, "estimate_premium");
@@ -306,13 +332,15 @@ async function main() {
     const sandboxSales = process.env.DEMO_SANDBOX_SALES_ONLY === "1";
     const quality = process.env.DEMO_NEGOTIATION_QUALITY_ONLY === "1";
     const premiumEstimate = process.env.DEMO_PREMIUM_ESTIMATE_ONLY === "1";
-    if (process.env.DEMO_REFERENCE_ONLY === "1" || process.env.DEMO_ADVISOR_ONLY === "1" || quotePPO || sandboxSales || quality || premiumEstimate) {
+    const familyNegotiation = process.env.DEMO_FAMILY_NEGOTIATION_ONLY === "1";
+    if (process.env.DEMO_REFERENCE_ONLY === "1" || process.env.DEMO_ADVISOR_ONLY === "1" || quotePPO || sandboxSales || quality || premiumEstimate || familyNegotiation) {
       await page.locator("[data-pipeline='text']").click();
       await page.locator(quotePPO || sandboxSales || quality ? "[data-policy='ppo']" : "[data-policy='rule']").click();
       await page.locator("#nlp-backend").selectOption("nb");
       await page.locator("[data-generator='template']").click();
       await apply();
-      if (premiumEstimate) await checkPremiumEstimate();
+      if (familyNegotiation) await checkFamilyNegotiation();
+      else if (premiumEstimate) await checkPremiumEstimate();
       else if (quality) await checkNegotiationQuality();
       else if (sandboxSales) await checkSandboxSales();
       else if (process.env.DEMO_ADVISOR_ONLY === "1" || quotePPO) await checkAdvisorWorkflow(quotePPO);

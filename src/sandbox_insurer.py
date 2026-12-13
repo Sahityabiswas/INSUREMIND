@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import re
 from uuid import uuid4
 
-from .advisor_case import INDIA_TIME, SANDBOX_QUOTE, quote_reply
+from .advisor_case import INDIA_TIME, SANDBOX_QUOTE, SUPPLEMENTAL, quote_options, quote_reply
 
 SALES_TASK = "sandbox_sales"
 COVER_LEVELS = (500_000, 1_000_000, 1_500_000, 2_000_000)
@@ -156,7 +156,10 @@ def quote_input_error(buyer):
     if not (budget.get("value") and budget.get("period") in ("monthly", "annual")
             and budget.get("currency") in ("INR", "unspecified")):
         return "Confirm the buyer’s INR premium limit and whether it is monthly or annual."
-    household = buyer["household"]
+    return household_input_error(buyer["household"])
+
+
+def household_input_error(household):
     if any(household.get(field) is None for field in ("adults", "children", "eldest_age")):
         return "Confirm the number of adults and children and the eldest adult’s age in Conversation."
     if (household["adults"] not in (1, 2) or household["children"] not in (0, 1, 2)
@@ -172,6 +175,8 @@ def _monthly_rate(household, cover, variant):
 
 
 DEDUCTIBLES = {"higher": 20_000, "lower": 5_000}
+TOP_UP_LIMIT = TOP_UP_THRESHOLD = 500_000
+TOP_UP_MONTHLY = 1_650
 
 
 def premium_estimate(household, cover):
@@ -234,6 +239,14 @@ def _make_quote(household, cover, variant, *, today):
     }
 
 
+def _make_top_up(household, today):
+    quote = _make_quote(household, TOP_UP_LIMIT, "lower", today=today)
+    quote.update(plan="Family Super Top-up", document="Fictional Family Super Top-up schedule",
+                 monthly_inr=TOP_UP_MONTHLY, annual_inr=TOP_UP_MONTHLY * 12, coverage_basis=SUPPLEMENTAL)
+    quote["terms"]["deductible"] = {"value": TOP_UP_THRESHOLD, "clause": "Annual aggregate deductible on eligible expenses"}
+    return quote
+
+
 class SandboxSales:
     """The sandbox application gate is independent of the language model and the policy."""
     def __init__(self, advisor):
@@ -241,7 +254,41 @@ class SandboxSales:
         self.quote_profile = None
         self.last_reviewed = ()
         self.apply_context = None
+        self.approved_quotes = ()
         self.application = None
+
+    def seed_practice(self, buyer, *, today=None):
+        today = today or datetime.now(INDIA_TIME).date()
+        primary = _make_quote(buyer["household"], 1_000_000, "lower", today=today)
+        primary.update(plan="Practice Family Hospital Plan", monthly_inr=2400, annual_inr=28_800)
+        self.advisor.add_sandbox_quote(primary, buyer)
+        self.advisor.save_policy({"document": "Fictional existing family policy",
+                                  "terms": {"cover": {"value": 500_000, "clause": "Family benefit schedule"}}}, buyer)
+
+    def seed_practice_competitor(self, buyer, *, today=None):
+        today = today or datetime.now(INDIA_TIME).date()
+        competitor = _make_quote(buyer["household"], 1_000_000, "higher", today=today)
+        competitor.update(insurer="Practice Competitor", plan="Fictional Family Cover", quote_id="PRACTICE-1800",
+                          document="Fictional competitor schedule", monthly_inr=1800, annual_inr=21_600,
+                          comparison_role="competitor")
+        competitor["terms"]["copay"] = {"value": 20, "clause": "Co-pay on eligible claim amount"}
+        self.advisor.save_quote(competitor, buyer)
+
+    def top_up_option(self, buyer, *, written=False, today=None):
+        """Return a preview, or a stable written quote for a completed intake."""
+        today = today or datetime.now(INDIA_TIME).date()
+        if written and not quote_input_error(buyer):
+            existing = next((quote for quote in self.advisor.sandbox_quotes.values()
+                             if quote.get("coverage_basis") == SUPPLEMENTAL and quote["household"] == buyer["household"]
+                             and quote["expires_on"] >= today.isoformat()), None)
+            if existing is None:
+                existing = self.advisor.add_sandbox_quote(_make_top_up(buyer["household"], today), buyer)
+            review = self.advisor.review(buyer, today=today)
+            return quote_options({"quotes": [quote for quote in review["quotes"] if quote["quote_id"] == existing["quote_id"]]})[0]
+        return {"source": ESTIMATE_SOURCE, "display_name": "Fictional Family Super Top-up", "coverage_basis": SUPPLEMENTAL,
+                "sum_insured": f"{TOP_UP_LIMIT // 100_000}L", "display_sum_insured": "₹5 lakh supplemental cover",
+                "cover_inr": TOP_UP_LIMIT, "monthly_inr": TOP_UP_MONTHLY, "annual_inr": TOP_UP_MONTHLY * 12,
+                "deductible_inr": TOP_UP_THRESHOLD, "deductible_display": "₹5 lakh annual aggregate deductible"}
 
     def request_quotes(self, buyer, *, today=None):
         if error := quote_input_error(buyer):
@@ -256,7 +303,7 @@ class SandboxSales:
             self.advisor.replace_sandbox_quotes(quotes, buyer)
             self.quote_profile = profile
             self.last_reviewed = ()
-            self.apply_context = None
+            self.hold()
 
     @staticmethod
     def matching_quotes(review):
@@ -273,15 +320,21 @@ class SandboxSales:
 
     def _buyer_context(self, buyer):
         budget = buyer.get("premium_budget") or {}
+        policy = self.advisor.current_policy or {}
+        basis = policy.get("top_up_basis") or {}
         return (buyer.get("need"), buyer.get("coverage_target"), budget.get("value"),
                 budget.get("period"), budget.get("currency"), dict(buyer["household"]),
-                buyer.get("deductible_limit"), buyer.get("deductible_preference"))
+                buyer.get("deductible_limit"), buyer.get("deductible_preference"), buyer.get("current_cover"),
+                buyer.get("employer_continuation"), buyer.get("cover_source"), policy.get("document"),
+                policy.get("terms", {}).get("cover"), dict(basis))
 
     def record_ready(self, review):
-        self.apply_context = self._buyer_context(review["buyer"]) if self.reviewed_matching(review) else None
+        self.approved_quotes = tuple(quote["quote_id"] for quote in self.reviewed_matching(review))
+        self.apply_context = self._buyer_context(review["buyer"]) if self.approved_quotes else None
 
     def hold(self):
         self.apply_context = None
+        self.approved_quotes = ()
 
     def revoke_if_changed(self, buyer):
         if self.apply_context is not None and self.apply_context != self._buyer_context(buyer):
@@ -291,7 +344,7 @@ class SandboxSales:
         buyer = review["buyer"]
         if self.application or quote_input_error(buyer) or self.apply_context != self._buyer_context(buyer):
             return []
-        return self.reviewed_matching(review)
+        return [quote for quote in self.reviewed_matching(review) if quote["quote_id"] in self.approved_quotes]
 
     def snapshot(self, review):
         return {"mode": "sandbox", "quote_input_error": quote_input_error(review["buyer"]),
@@ -317,6 +370,7 @@ class SandboxSales:
             "mode": "sandbox", "application_id": "SBA-" + uuid4().hex[:12].upper(),
             "quote_id": quote_id, "plan": quote["plan"], "status": "submitted",
             "quote": {key: quote[key] for key in ("cover_inr", "annual_inr", "monthly_inr", "document", "expires_on")}
+                     | {key: quote[key] for key in ("coverage_basis", "combined_cover_inr") if key in quote}
                      | {"terms": {field: dict(term) for field, term in quote["terms"].items()}},
             "submitted_at": datetime.now(timezone.utc).isoformat(),
             "policy_reference": None,

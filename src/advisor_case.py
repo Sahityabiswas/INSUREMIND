@@ -6,6 +6,7 @@ import re
 
 WRITTEN_QUOTES = "written_quotes"
 SANDBOX_QUOTE = "sandbox_quote"
+SUPPLEMENTAL = "supplemental"
 INDIA_TIME = timezone(timedelta(hours=5, minutes=30))
 MAX_QUOTES = 8
 TERMS = {
@@ -15,6 +16,8 @@ TERMS = {
     "room": ("Room category", None),
     "waiting": ("Waiting periods", None),
     "exclusions": ("Exclusions", None),
+    "claim_eligibility": ("Claim eligibility", None),
+    "discount": ("Documented discount", None),
 }
 HOUSEHOLD_FIELDS = ("adults", "children", "eldest_age", "child_eligible", "rating_zone")
 
@@ -50,7 +53,7 @@ def document_terms(data):
         if not isinstance(item, dict):
             raise ValueError(f"Enter a value and source clause for {label.lower()}.")
         clause = required_text(item, "clause", f"the source clause for {label.lower()}")
-        if key in ("room", "waiting", "exclusions"):
+        if key in ("room", "waiting", "exclusions", "claim_eligibility", "discount"):
             value = required_text(item, "value", label.lower())
         else:
             minimum = int(key == "cover")
@@ -87,18 +90,32 @@ def written_quote(data):
         raise ValueError("The sum insured and its documented value must agree.")
     conditions = (required_text(data, "conditions", "the outstanding quote conditions", 320)
                   if data.get("conditions") or status == "conditional" else None)
-    return {**quote, "expires_on": expires, "cover_inr": coverage, "annual_inr": annual,
+    role = data.get("comparison_role")
+    if role not in (None, "competitor"):
+        raise ValueError("Select a standard or competing quote.")
+    return {**quote, **({"comparison_role": role} if role else {}), "expires_on": expires, "cover_inr": coverage, "annual_inr": annual,
             "monthly_inr": amount(monthly, "maximum documented monthly payment") if monthly is not None else None,
             "underwriting": status, "profile_checked": match, "conditions": conditions, "terms": terms,
             "source": "entered_written_quote"}
 
 
-def policy_evidence(data):
+def policy_evidence(data, buyer=None):
     document = required_text(data, "document", "the current policy document reference")
     terms = document_terms(data.get("terms", {}))
     if not terms:
         raise ValueError("Add at least one term from the current policy with its source clause.")
-    return {"document": document, "terms": terms}
+    policy = {"document": document, "terms": terms}
+    basis = data.get("top_up_basis")
+    if basis is not None:
+        if not isinstance(basis, dict) or "cover" not in terms or type(basis.get("independent")) is not bool:
+            raise ValueError("Document the current sum insured and whether the base cover is independent of employment.")
+        verified_continuation = basis.get("continuation_verified", False)
+        if type(verified_continuation) is not bool:
+            raise ValueError("Indicate whether the source confirms continuing base cover.")
+        policy["top_up_basis"] = {"clause": required_text(basis, "clause", "the compatible base-cover source clause"),
+                                  "independent": basis["independent"], "continuation_verified": verified_continuation,
+                                  "household": dict((buyer or {}).get("household", {}))}
+    return policy
 
 
 def coverage_differences(policy, quote):
@@ -124,12 +141,29 @@ def coverage_differences(policy, quote):
     return differences
 
 
-def assess_quote(quote, buyer, today):
+def supplemental_cover(quote, buyer, policy):
+    """Count a linked base only when compatible terms cover this household."""
+    policy = policy or {}
+    basis = policy.get("top_up_basis") or {}
+    base = policy.get("terms", {}).get("cover", {}).get("value")
+    threshold = quote["terms"]["deductible"]["value"]
+    if (base != threshold or basis.get("household") != buyer.get("household")
+            or not basis.get("independent") and not basis.get("continuation_verified")):
+        return None
+    reported = buyer.get("current_cover")
+    if reported is not None and reported != base:
+        return None
+    return base + quote["cover_inr"]
+
+
+def assess_quote(quote, buyer, today, policy=None):
     budget = buyer.get("premium_budget") or {}
     period, ceiling = budget.get("period"), budget.get("value")
     premium = quote.get("monthly_inr") if period == "monthly" else quote["annual_inr"] if period == "annual" else None
     target = buyer.get("coverage_target")
-    coverage_fit = None if target is None else quote["cover_inr"] >= target
+    supplemental = quote.get("coverage_basis") == SUPPLEMENTAL
+    total_cover = supplemental_cover(quote, buyer, policy) if supplemental else quote["cover_inr"]
+    coverage_fit = None if target is None or total_cover is None else total_cover >= target
     budget_fit = (None if premium is None or ceiling is None or budget.get("currency") not in ("INR", "unspecified")
                   else premium <= ceiling)
     deductible_limit = buyer.get("deductible_limit")
@@ -151,7 +185,8 @@ def assess_quote(quote, buyer, today):
         status = "underwriting_needs_review"
     else:
         status = "matches_stated_limits"
-    return {**quote, "coverage_fit": coverage_fit, "budget_fit": budget_fit, "payment_period_checked": period,
+    return {**quote, **({"combined_cover_inr": total_cover} if supplemental else {}),
+            "coverage_fit": coverage_fit, "budget_fit": budget_fit, "payment_period_checked": period,
             "deductible_fit": deductible_fit, "deductible_limit_checked": deductible_limit is not None,
             "status": status}
 
@@ -167,9 +202,22 @@ class AdvisorCase:
         return bool(self.quotes or self.sandbox_quotes)
 
     def replace_sandbox_quotes(self, records, buyer):
-        quotes = [{**written_quote(data), "source": SANDBOX_QUOTE, "household": dict(buyer["household"])}
-                  for data in records]
+        quotes = [self._sandbox_quote(data, buyer) for data in records]
         self.sandbox_quotes = {quote["quote_id"]: quote for quote in quotes}
+
+    @staticmethod
+    def _sandbox_quote(data, buyer):
+        quote = {**written_quote(data), "source": SANDBOX_QUOTE, "household": dict(buyer["household"])}
+        if data.get("coverage_basis") == SUPPLEMENTAL:
+            if "deductible" not in quote["terms"]:
+                raise ValueError("A supplemental quote needs its documented aggregate deductible.")
+            quote["coverage_basis"] = SUPPLEMENTAL
+        return quote
+
+    def add_sandbox_quote(self, data, buyer):
+        quote = self._sandbox_quote(data, buyer)
+        self.sandbox_quotes[quote["quote_id"]] = quote
+        return quote
 
     def save_quote(self, data, buyer):
         quote = {**written_quote(data), "household": dict(buyer.get("household", {}))}
@@ -180,15 +228,15 @@ class AdvisorCase:
             raise ValueError(f"This session holds up to {MAX_QUOTES} written quotes.")
         self.quotes[key] = quote
 
-    def save_policy(self, data):
-        self.current_policy = policy_evidence(data)
+    def save_policy(self, data, buyer=None):
+        self.current_policy = policy_evidence(data, buyer)
 
     def review(self, buyer, *, today=None):
         today = today or datetime.now(INDIA_TIME).date()
         reviewed = []
         for quote in (*self.quotes.values(), *self.sandbox_quotes.values()):
-            reviewed.append({**assess_quote(quote, buyer, today),
-                             "gaps": coverage_differences(self.current_policy, quote)})
+            gaps = [] if quote.get("coverage_basis") == SUPPLEMENTAL else coverage_differences(self.current_policy, quote)
+            reviewed.append({**assess_quote(quote, buyer, today, self.current_policy), "gaps": gaps})
         order = ("matches_stated_limits", "underwriting_needs_review", "needs_details", "outside_buyer_limits",
                  "household_needs_check", "different_cover_need", "expired")
         reviewed.sort(key=lambda q: order.index(q["status"]))
@@ -241,12 +289,15 @@ def quote_options(review, *, with_gaps=False):
         option = {key: quote[key] for key in fields} | {
             "product_id": quote["quote_id"], "sum_insured": f"{quote['cover_inr'] / 100_000:g}L",
             "coverage": f"{quote['insurer']} {quote['plan']}", "source": quote["source"],
+            "display_name": f"{quote['insurer']} {quote['plan']}",
+            "display_sum_insured": f"₹{quote['cover_inr'] / 100_000:g} lakh",
+            "cover_inr": quote["cover_inr"],
         }
+        option.update({key: quote[key] for key in ("coverage_basis", "combined_cover_inr", "comparison_role") if key in quote})
+        option["terms"] = quote["terms"]
+        option["quote_document"] = quote["document"]
         if deductible := quote["terms"].get("deductible"):
             option["deductible_evidence"] = {**deductible, "document": quote["document"]}
-        if quote["source"] == SANDBOX_QUOTE:
-            option["terms"] = quote["terms"]
-            option["quote_document"] = quote["document"]
         if with_gaps:
             option["gaps"] = [gap for gap in quote["gaps"] if gap["status"] != "same_documented_term"]
             option["existing_document"] = (review["current_policy"] or {}).get("document")
@@ -256,6 +307,10 @@ def quote_options(review, *, with_gaps=False):
 
 
 def describe_gaps(option):
+    if option.get("coverage_basis") == SUPPLEMENTAL:
+        if option.get("combined_cover_inr") is None:
+            return "The top-up is a separate layer. The written base-cover terms and the matching household need review before the combined cover can be confirmed."
+        return "The documented top-up is a separate layer on the compatible base cover. Review its aggregate deductible and covered expenses with the written terms."
     if not option["existing_document"]:
         return "Enter documented terms from your existing policy in Advisor so I can compare the source clauses."
     if not option["gaps"]:
@@ -281,8 +336,13 @@ def quote_reply(options, *, compare_gaps=False, monthly_requested=False, next_st
     entries = []
     for quote in options:
         label = "sandbox" if quote["source"] == SANDBOX_QUOTE else "entered"
-        description = (f"The {label} quote for {quote['coverage']} lists {quote['sum_insured']} of cover "
+        cover_type = "supplemental cover" if quote.get("coverage_basis") == SUPPLEMENTAL else "cover"
+        description = (f"The {label} quote for {quote['coverage']} lists {quote['display_sum_insured']} of {cover_type} "
                        f"and INR {quote['annual_inr']:,} for the first year.")
+        if quote.get("coverage_basis") == SUPPLEMENTAL and quote["combined_cover_inr"] is None:
+            description += " The source terms for compatible base coverage still need review."
+        if quote.get("coverage_basis") == SUPPLEMENTAL:
+            description += f" The documented annual aggregate deductible is INR {quote['terms']['deductible']['value']:,}."
         if quote["monthly_inr"] is not None:
             description += f" The highest documented monthly payment shown is INR {quote['monthly_inr']:,}."
         if quote["coverage_fit"] is False:

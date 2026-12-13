@@ -26,6 +26,7 @@ from src.generation import GENERATORS, HostedClient, OllamaClient, OpenRouterCli
 from src.negotiation_policy import QUOTE_STRATEGY_STATE_DIM
 from src.speech import TONE_DEADLINE_SECONDS
 from src.state_products import PRODUCTS, eligible, product_presentation
+from src.family_negotiation import PRACTICE_CASE
 from src.health_reference import PLAN
 from src.voice_runtime import voice_artifacts, voice_conversation
 from src.understanding import selected_backend, status as understanding_status
@@ -61,6 +62,11 @@ def validate_settings(data):
     for key, values in options.items():
         if settings[key] not in values:
             raise APIError(400, f"Invalid {key}.")
+    practice = data.get("practice_scenario")
+    if practice is not None:
+        if practice not in (PRACTICE_CASE, PRACTICE_CASE + "_written"):
+            raise APIError(400, "Invalid practice scenario.")
+        settings["practice_scenario"] = practice
     return settings
 
 
@@ -132,7 +138,7 @@ class SessionStore:
             if operation == "quotes":
                 case.save_quote(data, buyer)
             elif operation == "existing-policy":
-                case.save_policy(data)
+                case.save_policy(data, buyer)
             elif operation == "advisor-handoff":
                 return case.handoff(buyer, data.get("consent"))
             elif operation == "sandbox-quotes":
