@@ -12,6 +12,7 @@ PRICE_ESTIMATE = "estimate_premium"
 PLAN_TERMS = "explain_family_cover"
 ESTIMATE_SOURCE = "sandbox_estimate"
 FAMILY_TERMS = {
+    "copay": {"value": 0, "clause": "Cost-sharing"},
     "room": {"value": "Single private room", "clause": "Room eligibility"},
     "waiting": {"value": "30 days for illness and 36 months for pre-existing conditions", "clause": "Waiting periods"},
     "exclusions": {"value": "Routine outpatient care and elective cosmetic procedures", "clause": "General exclusions"},
@@ -200,6 +201,7 @@ def premium_estimate(household, cover):
             "sum_insured": f"{level // 100_000}L", "display_sum_insured": f"₹{level // 100_000} lakh",
             "cover_inr": level, "monthly_inr": monthly, "annual_inr": monthly * 12,
             "deductible_inr": deductible, "example_eldest_age": 35 if example else None,
+            "terms": {"deductible": {"value": deductible, "clause": "Annual deductible"}, **FAMILY_TERMS},
         })
     question = None
     if example:
@@ -233,7 +235,6 @@ def _make_quote(household, cover, variant, *, today):
         "terms": {
             "cover": {"value": cover, "clause": "Benefit schedule"},
             "deductible": {"value": deductible, "clause": "Annual deductible"},
-            "copay": {"value": 0, "clause": "Cost-sharing"},
             **FAMILY_TERMS,
         },
     }

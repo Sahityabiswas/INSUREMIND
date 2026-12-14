@@ -140,6 +140,25 @@ async function main() {
     assert.match(alternative.response.text, /₹5 lakh annual aggregate deductible/);
     assert((await page.locator(".message-source").allTextContents()).includes("Guided negotiation"));
     await noOverflow();
+    await page.setViewportSize({width: 1440, height: 900});
+    await page.locator("[data-scenario='family']").click();
+    await page.locator("#confirm-reset").click();
+    await page.waitForFunction(() => state.session?.history.length === 0 && !state.session.settings.practice_scenario && !state.busy);
+    await send("I need health insurance for my family. Two adults and one child. The oldest adult is 35 and I want ₹10 lakh coverage.");
+    await noOverflow();
+    await page.setViewportSize({width: 390, height: 844});
+    const counteroffer = await send("The other company offers ₹10 lakh coverage for ₹1,300 per month with no co-payment and a ₹5,000 deductible. Can you match that offer?");
+    assert.equal(counteroffer.response.decision_reason, "explain_counteroffer");
+    assert.equal(counteroffer.response.state.family_negotiation.competitor_offer.value, 1300);
+    assert.equal(counteroffer.response.state.family_negotiation.competitor_terms.deductible, 5000);
+    assert.match(counteroffer.response.text, /can’t match.*₹1,760.*₹1,340/);
+    assert.match(await page.locator("#runtime-trace").textContent(), /Buyer-reported competitor deductible.*5,000/);
+    assert.equal(counteroffer.response.asked_question, null);
+    const employer = await send("But I already have employee provided insurance.");
+    assert.equal(employer.response.asked_question, "employer_continuation");
+    assert.equal(employer.response.state.family_negotiation.competitor_offer.value, 1300);
+    assert.match(await page.locator("#buyer-state").textContent(), /Existing cover source.*Employer/);
+    await noOverflow();
     assert.deepStrictEqual(errors, [], "No browser JavaScript or asset errors");
     console.log("PASS adaptive family negotiation on desktop and mobile widths");
   }

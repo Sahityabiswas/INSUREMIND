@@ -436,6 +436,21 @@ where the source confirms continuation. The `state.family_negotiation` object an
 decision and fact fields expose the evidence and outstanding confirmations for text and voice.
 Set `DEMO_FAMILY_NEGOTIATION_ONLY=1` when running `tests/demo_browser.cjs` to exercise this flow.
 
+In regular family-health chat, give the household and coverage target, then ask whether the
+sandbox insurer can match a competing quote. For example, compare a buyer-reported ₹1,300
+monthly premium with a ₹5,000 annual deductible and ₹10 lakh family cover. The agent checks
+the applicable sandbox prices, explains a material difference such as a higher deductible,
+and recommends reviewing its option when the available terms justify it. A lower price
+request does not authorize a discount or an application. The same decision logic runs in voice
+and when the language-model provider is unavailable.
+
+The Decisions panel reads `state.family_negotiation.competitor_offer` for the buyer-reported
+premium and its billing period. Optional `competitor_terms` fields are `cover` and `deductible`
+in rupees, `copay` in percent, `room`, and `waiting` in months for pre-existing conditions.
+Save a written competitor quote in Advisor to compare its documented terms.
+
+When the buyer gives a rival price before household details, the agent keeps the reported offer and the buyer’s limit in view. It explains any documented claim-cost trade-off and collects the missing rating details before recommending a plan. A voice transcript that leaves a price or rating detail unclear gets a focused clarification. If an own estimate fits and the buyer agrees to review it, the sandbox can prepare the written quote in the session. Application still requires the separate consent in Advisor.
+
 The fixed adaptive-dialogue replay covered 29 buyer turns across three fictional sessions.
 Acceptance checks improved from 2/20 to 20/20, and repeated question wording went from four
 instances to zero. The replay checks amount roles, objections, evidence, pause and consent handling.

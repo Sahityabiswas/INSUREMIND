@@ -145,6 +145,11 @@ def observe_profile(profile, text, pending=None):
             profile.pop(field, None)
     if re.search(r"\b(?:only myself|just me|only me|individual cover)\b", t):
         profile.update(adults=1, children=0)
+    spouse = r"(?:wife|husband|spouse|partner)"
+    listed_family = re.search(rf"\b(?:cover|insure|include)\s+(?:myself|me)\s*(?:,|and)\s*my {spouse}"
+                              r"\s*,?\s+and\s+(?:my|our) (?:child|son|daughter)\b", t)
+    if listed_family:
+        profile.update(adults=2, children=1)
     if profile.get("children") != previous_children:
         profile.pop("child_eligible", None)
     age = re.search(
@@ -154,6 +159,13 @@ def observe_profile(profile, text, pending=None):
         age = re.fullmatch(r"\s*(\d{1,3})(?: years? old)?[.!]?\s*", t)
     if age:
         profile["eldest_age"] = int(age[1]) if 18 <= int(age[1]) <= 120 else None
+    elif profile.get("adults") == 2 and (listed_family or pending in ("household", "eldest_age")):
+        own_age = re.search(r"\b(?:i am|i'm)\s+(\d{1,3})(?:\s+years? old)?(?=[.,;]|\s+and\b|$)", t)
+        spouse_age = re.search(rf"\bmy {spouse}\s+(?:is|aged?)\s+(\d{{1,3}})\b", t)
+        if own_age and spouse_age:
+            adult_ages = [int(own_age[1]), int(spouse_age[1])]
+            if all(18 <= value <= 120 for value in adult_ages):
+                profile["eldest_age"] = max(adult_ages)
     child_age = re.search(r"\bchild(?:'s)?\s*[,=:]?\s*(?:is|age(?:d)?)\s+(\d{1,3})\s*(days?|months?|years?)?\b", t)
     if not child_age and pending == "child_age":
         child_age = re.fullmatch(r"\s*(\d{1,3})(?:\s*(days?|months?|years?)(?: old)?)?[.!]?\s*", t)

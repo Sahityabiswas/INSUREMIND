@@ -14,7 +14,8 @@ from .common import ACTIONS, PROFILES
 from .entities import payment_period
 from .generation import ResponseGenerator
 from .family_negotiation import (
-    ALTERNATIVE, BUYER_REFUSAL, PRICE_RESISTANCE, PRACTICE_CASE, VALUE,
+    ALTERNATIVE, BUDGET_CONFIRMATION, BUDGET_CUE, BUYER_REFUSAL, CLAIM_COST_CONCERN, COMPETITOR,
+    COUNTEROFFER, EMPLOYER, PRICE_RESISTANCE, PRACTICE_CASE, VALUE,
     FamilyNegotiation, competing_offer, format_cover, move,
 )
 from .dialogue_flow import (
@@ -88,6 +89,7 @@ class ConversationSession:
         self.health_profile = {}
         self.health_reference_active = False
         self.pending_sandbox_estimate = None
+        self.pending_family_quote = None
         self.last_sandbox_cover = None
         self.advisor = AdvisorCase()
         self.sandbox = SandboxSales(self.advisor)
@@ -223,7 +225,8 @@ class ConversationSession:
                      and (not deductible or not a["start"] <= deductible["start"] < a["end"])]
             if external_offer:
                 cover = []
-            if (len(cover) == 1 and not comparing and not question and not cues["payment_question"]
+            preserve_family_target = family_turn and previous_cover_target is not None and self.pending_agent_question != "coverage"
+            if (len(cover) == 1 and not preserve_family_target and not comparing and not question and not cues["payment_question"]
                     and entities["existing_coverage"] == "unknown"):
                 self.discovery.coverage = cover[0]["value"]
                 if not ceiling:
@@ -288,6 +291,10 @@ class ConversationSession:
         reference = None
         requested_reference = False
         previous_health_profile = self.health_profile
+        if external_offer and not (stop or pause):
+            # Household details given before the rival's offer still describe the buyer.
+            own_details = text[:COMPETITOR.search(text).start()]
+            self.health_profile = observe_profile(self.health_profile, own_details, self.pending_agent_question)
         if live and not stop and not pause and negotiation != "compare_external_offer":
             requested_reference = reference_requested(text, self.need)
             if self.need not in (None, "FAMILY_HEALTH") and not requested_reference:
@@ -348,7 +355,7 @@ class ConversationSession:
                                        focus_followup, is_price_objection, ceiling, priority)
         guided_intake = self.discovery.active and task and task.startswith("discovery_")
         if family_turn and self.need == "FAMILY_HEALTH" and not (stop or pause or requested_reference or compare_gaps
-                                                                 or guided_intake or sales_intent or task == REFERENCE_TASK):
+                                                                  or guided_intake or sales_intent in ("apply", "review") or task == REFERENCE_TASK):
             sales = self._family_sales(text, sales, ceiling, explicit_cover, existing_values, previous_health_profile,
                                        cues["payment_question"], cues["ready_to_proceed"])
         answering_estimate = (self.pending_sandbox_estimate is not None and not question and not negotiation
@@ -498,20 +505,80 @@ class ConversationSession:
                       payment_question, ready):
         tracker, pending = self.family_negotiation, self.pending_agent_question
         review = self.advisor.review(self.advisor_context())
+        buyer = review["buyer"]
+        coverage = buyer.get("coverage_target")
+        cap = buyer.get("premium_budget") or {}
+        own_quotes = any(quote.get("comparison_role") != "competitor" and quote["status"] not in (
+            "expired", "different_cover_need", "household_needs_check") for quote in review["quotes"])
+        quote_confirmation = re.fullmatch(r"(?:yes|yeah|sure|okay|go ahead)(?:,? (?:please|go ahead|prepare the quote|let's review it))?[.!]*", normalized(text))
+        if pending == "prepare_family_quote" and quote_confirmation and self.pending_family_quote:
+            # The affirmative answer requests a quote, while application consent stays in Advisor.
+            try:
+                self.sandbox.request_quotes(buyer)
+            except ValueError:
+                return tracker.review_move(review)
+            quote = self.pending_family_quote
+            refreshed = self.advisor.review(buyer)
+            refreshed["quotes"] = [option for option in refreshed["quotes"] if option["source"] == SANDBOX_QUOTE
+                                   and all(option[key] == quote[key] for key in ("cover_inr", "monthly_inr", "annual_inr"))
+                                   and option["terms"].get("deductible", {}).get("value") == quote["deductible_inr"]]
+            return tracker.review_move(refreshed)
         if (competing_offer(text) and tracker.competitor is None
                 and not any(item.get("comparison_role") == "competitor" for item in review["quotes"])):
             return existing_decision
-        if pending == PRICE_QUESTION and not competing_offer(text) and not payment_question:
+        if pending == PRICE_QUESTION and not (competing_offer(text) or payment_question or tracker.competitor and COUNTEROFFER.search(text)):
             return existing_decision
         if (not ceiling and tracker.competitor is None and (self.strategic_negotiation or self.advisor.sandbox_quotes)
                 and len(review["quotes"]) > 1 and PRICE_OBJECTION.search(text) and VALUE.search(text)):
             # Keep an eligible, documented price trade-off in the trained policy's action set.
             return existing_decision
+        comparison_cover = coverage or tracker.competitor_terms.get("cover")
+        estimate = premium_estimate(buyer["household"], comparison_cover) if comparison_cover and not own_quotes else None
+        if tracker.competitor and not EMPLOYER.search(text):
+            estimates = estimate["facts"] if estimate and not (estimate["example"] or estimate.get("above_limit")) else []
+            counter = tracker.counteroffer(text, review, estimates, pending)
+            if counter:
+                return counter
+        price_discussed = self.last_sandbox_cover == coverage and coverage is not None
+        confirmed_period = cap.get("period") in ("monthly", "annual") and normalized(text) in (
+            "monthly", "annual", "annually", "yearly", "monthly.", "annual.") and payment_period(text) == cap["period"]
+        price_followup = price_discussed and bool(ceiling or PRICE_RESISTANCE.search(text) or BUDGET_CUE.search(text)
+                                                  or cap and BUDGET_CONFIRMATION.search(text) or confirmed_period)
+        competitor_followup = tracker.competitor and bool(competing_offer(text) or VALUE.search(text) or COUNTEROFFER.search(text)
+                                                       or CLAIM_COST_CONCERN.search(text))
+        rating_answer = previous_profile != self.health_profile and (pending in PROFILE_QUESTIONS or bool(tracker.rating_questions))
+        independent_review = pending == "independent_review" and tracker.answer == "yes"
+        reading_limit = self.last_family_move == "confirm_budget_period" and bool(ceiling)
+        if (estimate and pending in ("household", "eldest_age") and self.last_family_move == "check_household_price"
+                and not (rating_answer or price_followup or competitor_followup or EMPLOYER.search(text) or payment_question)
+                and (BUDGET_CUE.search(text) or re.search(r"\b(?:budget|cover)\b|\d", text, re.I))):
+            field = "the adult and child counts" if pending == "household" else "the oldest adult’s age"
+            return move("clarify_rating_detail", f"I couldn’t confirm {field} from that message. Could you give me just that detail?",
+                        question=pending)
+        if (estimate and not (EMPLOYER.search(text) or ALTERNATIVE.search(text) or payment_question)
+                and (competitor_followup or price_followup or independent_review or reading_limit
+                     or rating_answer and (tracker.competitor or cap))):
+            if independent_review:
+                tracker.rating_questions.discard(estimate.get("question"))
+            purpose = ("independent" if independent_review else "value" if VALUE.search(text)
+                       else "period" if confirmed_period else "limit" if BUDGET_CONFIRMATION.search(text)
+                       else "price" if PRICE_RESISTANCE.search(text) else None)
+            estimate_move = tracker.review_estimate(buyer, estimate, claim_cost=bool(CLAIM_COST_CONCERN.search(text)),
+                                                    initial_followup=price_discussed, purpose=purpose)
+            if estimate_move:
+                return estimate_move
+        if existing_decision and existing_decision["step"] == "application_waiting":
+            return existing_decision
         contextual = tracker.select(text, pending, review, comparison_period=self.last_price_period,
                                     ceiling_changed=bool(ceiling))
         if contextual:
             return contextual
-        if explicit_cover is not None and existing_values and not payment_question:
+        if existing_values and coverage is None and not payment_question and pending == "existing":
+            current = format_cover(tracker.current_cover)
+            fact = {"display_name": "Buyer-stated coverage", "source": "buyer_reported", "current_cover": current}
+            return move("confirm_cover_target", f"I’ve recorded {current} of existing cover. What total amount would you like your family to have?",
+                        question="coverage", facts=[fact])
+        if explicit_cover is not None and tracker.current_cover and (existing_values or pending == "coverage") and not payment_question:
             current = tracker.current_cover
             existing_label, target_label = format_cover(current), format_cover(explicit_cover)
             fact = {"display_name": "Buyer-stated coverage", "source": "buyer_reported", "current_cover": existing_label,
@@ -721,6 +788,8 @@ class ConversationSession:
             self.sandbox_quote_discussed = False
             self.sandbox.revoke_if_changed(self.advisor_context())
         self.pending_agent_question = next_question
+        self.pending_family_quote = (next((fact for fact in result["facts"] if fact["source"] == "sandbox_estimate"), None)
+                                     if next_question == "prepare_family_quote" else None)
         if "family_negotiation" in state:
             state["family_negotiation"] = self.family_negotiation.snapshot(next_question)
         if next_question:

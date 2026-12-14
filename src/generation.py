@@ -742,6 +742,7 @@ def check_openrouter_framing(text, verified_reply, history, customer_text):
                 r"rupees?|lakhs?|crores?|percent|inr|you (?:are |have |already )(?:covered|insured)|"
                 r"(?:your|this|the) (?:policy|plan|quote) (?:covers?|includes?|excludes?|offers?|will)|"
                 r"(?:you|we) (?:already |currently )?have .*?\b(?:policy|plan|cover|coverage|insurance)|"
+                r"(?:will|['’]ll) (?:get back to you|follow up|investigate)|"
                 r"(?:will|can) (?:beat|match|discount|save)|you(?: will|['’]ll) (?:pay|save|qualify))\b",
                 text, re.I)
             or not validate_response(text, [], customer_text=customer_text, live=True)["ok"]):
