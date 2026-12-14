@@ -54,6 +54,26 @@ async function main() {
     }
     await page.waitForFunction(() => !document.querySelector("#message").disabled);
   }
+  async function checkWelcome() {
+    const welcome = page.locator("#welcome");
+    await welcome.waitFor({state: "visible"});
+    assert.deepStrictEqual(await welcome.locator(".meet use").evaluateAll((icons) => icons.map((icon) => icon.getAttribute("href"))),
+      ["#i-buyer", "#i-seller"]);
+    await screenshot("ui-welcome.png");
+    await page.locator("#welcome-name").fill("Asha");
+    await welcome.locator("[data-enter='buyer']").click();
+    await welcome.waitFor({state: "hidden"});
+    assert.match(await page.locator("#greeting").textContent(), /Asha.*What would you like to protect\?/);
+    assert.equal(await page.locator(".shelf button").count(), 3);
+    await page.locator(".buyer-panel").waitFor({state: "hidden"});
+    await page.locator(".inspector-panel").waitFor({state: "hidden"});
+    await page.setViewportSize({width: 390, height: 844});
+    await screenshot("ui-buyer-welcome-mobile.png");
+    await page.getByRole("button", {name: "Seller view"}).click();
+    await page.setViewportSize({width: 1440, height: 900});
+    assert.equal(await page.locator("[data-role-choice='seller']").getAttribute("aria-pressed"), "true");
+    await page.locator(".buyer-panel").waitFor({state: "visible"});
+  }
   async function checkFamilyNegotiation() {
     await page.locator("[data-scenario='family-negotiation']").click();
     await page.waitForFunction(() => state.session?.settings.practice_scenario === "family_negotiation" && !state.busy);
@@ -281,6 +301,7 @@ async function main() {
       await page.locator("#mobile-connect-dialog").waitFor({state: "hidden", timeout: 45000});
       await page.locator("[data-view='advisor'].nav-button").waitFor({state: "visible"});
     }
+    await checkWelcome();
     await page.waitForFunction(() => state.session && !document.querySelector("#message").disabled, null, {timeout: 90000});
     await page.waitForFunction(() => document.querySelectorAll("svg.lucide").length > 15, null, {timeout: 30000});
     assert(!(await page.locator("#review-transcript").isChecked()), "Voice must answer directly by default");

@@ -4,7 +4,11 @@ const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const cloudMobile = Boolean($('meta[name="insuremind-cloud"]'));
 const hostedMobile = cloudMobile || (location.protocol === "https:" && location.hostname.endsWith(".github.io"));
+const conversationHome = $("#empty-chat");
+const welcomeDialog = $("#welcome");
+const workspacePreferenceKey = "insuremind-workspace-view";
 let mobileConnection = null;
+let visitor = "";
 const state = {session: null, policy: "ppo", generator: cloudMobile ? "openrouter" : "hybrid", pipeline: "voice", busy: false, dirty: false,
   pending: null, failed: null, selectedTurn: null, view: "conversation", status: null, recording: false, voiceDraft: null,
   playbackPhase: null, playbackTurn: null, playbackMetrics: new Map()};
@@ -152,7 +156,7 @@ function updateSettings() {
   state.dirty = Boolean(state.session && Object.keys(current).some((key) => current[key] !== state.session.settings[key]));
   $("#buyer-title").textContent = `${human(current.profile).replace("Family Oriented", "Family-oriented")} buyer`;
   $("#buyer-subtitle").textContent = `Age ${current.age || "--"} / ${current.budget === "mid" ? "Medium" : human(current.budget)} budget`;
-  if ($("#empty-profile")) $("#empty-profile").textContent = `${human(current.profile)} buyer / Age ${current.age || "--"}`;
+  conversationHome.querySelector("#empty-profile").textContent = `${human(current.profile)} buyer / Age ${current.age || "--"}`;
   const active = state.session?.settings || current;
   $("#engine-label").textContent = `${active.policy === "ppo" ? "PPO" : "Rules"} + ${{ollama: "Local LLM", hybrid: "Hybrid", hosted: "Hosted API", openrouter: "OpenRouter", template: "Templates"}[active.generator]}`;
   if (state.status) renderModelStatus(current.generator);
@@ -290,13 +294,24 @@ function sourceName(response) {
   if (response.generation_route === "deterministic_task") return "Deterministic reply";
   return "Template";
 }
+function person(kind) {
+  const namespace = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(namespace, "svg");
+  const symbol = document.createElementNS(namespace, "use");
+  svg.setAttribute("class", "person");
+  svg.setAttribute("aria-hidden", "true");
+  symbol.setAttribute("href", `#i-${kind}`);
+  svg.append(symbol);
+  return svg;
+}
+
 function renderMessage(role, text, entry) {
   const message = element("article", `chat-message ${role}`);
   const avatar = element("span", "message-avatar");
-  avatar.append(icon(role === "buyer" ? "user-round" : "shield-check"));
+  avatar.append(person(role === "buyer" ? "buyer" : "seller"));
   const body = element("div", "message-body");
   const header = element("div", "message-header");
-  header.append(element("strong", "", role === "buyer" ? "Buyer" : "Insurance agent"), element("span", "", clock(entry.timestamp)));
+  header.append(element("strong", "", role === "buyer" ? visitor || "Buyer" : "InsureMind agent"), element("span", "", clock(entry.timestamp)));
   if (role === "agent") {
     const source = sourceName(entry.response);
     header.append(element("span", `message-source ${source.includes("fallback") ? "fallback" : ""}`, source));
@@ -336,31 +351,16 @@ function renderMessage(role, text, entry) {
 }
 function renderMessages() {
   const log = $("#chat-log");
-  const empty = $("#empty-chat");
-  if (empty) log.removeChild(empty);
   log.replaceChildren();
-  if (!state.session?.history.length && !state.pending) {
-    if (empty) log.append(empty);
-    else {
-      const start = element("div", "empty-chat");
-      start.id = "empty-chat";
-      const symbol = element("span", "empty-symbol"); symbol.append(icon("messages-square"));
-      const profile = element("p", "", `${human(settings().profile)} buyer / Age ${settings().age}`); profile.id = "empty-profile";
-      const starters = element("div", "starter-messages");
-      ["I need health insurance for my family.", "What does the policy cover?"].forEach((text) => {
-        const button = element("button", "", text); button.dataset.message = text; button.append(icon("arrow-up-right")); starters.append(button);
-      });
-      start.append(symbol, element("h2", "", "New conversation"), profile, starters);
-      log.append(start);
-    }
-  }
+  const empty = !state.session?.history.length && !state.pending;
+  if (empty) log.append(conversationHome);
   for (const entry of state.session?.history || []) {
     log.append(renderMessage("buyer", entry.customer, entry), renderMessage("agent", entry.response.text, entry));
   }
   if (state.pending) {
     log.append(renderMessage("buyer", state.pending.message || "Voice recording", {timestamp: state.pending.timestamp}));
     const pending = element("article", "chat-message pending");
-    const avatar = element("span", "message-avatar"); avatar.append(icon("shield-check"));
+    const avatar = element("span", "message-avatar"); avatar.append(person("seller"));
     const body = element("div", "message-body");
     const text = element("div", "message-text");
     const label = element("span", "", state.pending.audio ? state.pending.review ? "Transcribing for review..." : "Transcribing and responding..." : "Generating response..."); label.id = "pending-label";
@@ -369,7 +369,7 @@ function renderMessages() {
   }
   $("#turn-count").textContent = `${state.session?.history.length || 0} ${state.session?.history.length === 1 ? "turn" : "turns"}`;
   icons();
-  log.scrollTop = log.scrollHeight;
+  log.scrollTop = empty ? 0 : log.scrollHeight;
 }
 
 function traceRow(label, value, confidence) {
@@ -1456,7 +1456,7 @@ function initializeMobile() {
       sessionStorage.setItem(storageKey, JSON.stringify(next));
       key.value = "";
       dialog.close();
-      void initialize();
+      initializeWorkspace();
     } catch (problem) {
       mobileConnection = null;
       error.textContent = problem instanceof TypeError || problem instanceof SyntaxError
@@ -1470,5 +1470,57 @@ function initializeMobile() {
   if (backend.value && key.value) form.requestSubmit();
 }
 
+function chooseWorkspaceView(role) {
+  document.body.dataset.role = role;
+  for (const button of $$("[data-role-choice]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.roleChoice === role));
+  }
+  if (role === "buyer") {
+    void setView("conversation");
+    setPanel("chat");
+  }
+  try {
+    sessionStorage.setItem(workspacePreferenceKey, JSON.stringify({role, name: visitor}));
+  } catch (_) {
+    // The view still works in browsers that disable session storage.
+  }
+}
+
+function greetVisitor() {
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  conversationHome.querySelector("#greeting").textContent = `${greeting}${visitor ? `, ${visitor}` : ""}. What would you like to protect?`;
+}
+
+function initializeWorkspace() {
+  let preference;
+  try {preference = JSON.parse(sessionStorage.getItem(workspacePreferenceKey));} catch (_) {preference = null;}
+  if (preference?.role === "buyer" || preference?.role === "seller") {
+    visitor = typeof preference.name === "string" ? preference.name.slice(0, 30) : "";
+    greetVisitor();
+    chooseWorkspaceView(preference.role);
+  } else {
+    welcomeDialog.showModal();
+  }
+  void initialize();
+}
+
+for (const button of $$("[data-role-choice]")) {
+  button.onclick = () => chooseWorkspaceView(button.dataset.roleChoice);
+}
+for (const button of $$("[data-enter]")) {
+  button.onclick = () => {
+    visitor = $("#welcome-name").value.trim();
+    greetVisitor();
+    chooseWorkspaceView(button.dataset.enter);
+    welcomeDialog.close();
+    renderMessages();
+  };
+}
+welcomeDialog.addEventListener("cancel", () => {
+  greetVisitor();
+  chooseWorkspaceView("seller");
+});
+
 if (hostedMobile) initializeMobile();
-else void initialize();
+else initializeWorkspace();

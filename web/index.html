@@ -3,19 +3,20 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#157454">
-  <title>Insurance Sales Agent | Research Workspace</title>
+  <meta name="theme-color" content="#f4efe4">
+  <title>InsureMind | Talk insurance, decide calmly</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=welcome1">
   <script src="vendor/lucide.min.js" defer></script>
   <script src="audio.js" defer></script>
-  <script src="app.js?v=cloud7" defer></script>
+  <script src="app.js?v=welcome1" defer></script>
 </head>
-<body>
+<body data-role="seller">
+<svg xmlns="http://www.w3.org/2000/svg" hidden><symbol id="i-buyer" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-1a8 8 0 0 1 16 0v1"/><path d="M9.5 17.5 12 15.5l2.5 2V21h-5z"/></symbol><symbol id="i-seller" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-1a8 8 0 0 1 16 0v1"/><path d="m9 12.6 3 3 3-3M12 15.6 11 19l1 2 1-2z"/></symbol></svg>
   <header class="topbar">
-    <a class="brand" href="./" aria-label="Insurance Sales Agent home">
+    <a class="brand" href="./" aria-label="InsureMind home">
       <span class="brand-mark"><i data-lucide="shield-check"></i></span>
-      <span>Insurance Sales Agent<span class="brand-caption">RESEARCH WORKSPACE</span></span>
+      <span>InsureMind<span class="brand-caption">Insurance, talked through</span></span>
     </a>
     <nav class="navigation" aria-label="Workspace views">
       <button class="nav-button active" data-view="conversation" aria-current="page"><i data-lucide="messages-square"></i><span>Conversation</span></button>
@@ -24,6 +25,7 @@
       <button class="nav-button" data-view="results"><i data-lucide="chart-no-axes-combined"></i><span>Results</span></button>
     </nav>
     <div class="top-actions">
+      <div class="role-switch" role="group" aria-label="View as"><button type="button" data-role-choice="buyer" aria-label="Buyer view" aria-pressed="false"><svg class="person" aria-hidden="true"><use href="#i-buyer"/></svg><span>Buyer</span></button><button type="button" data-role-choice="seller" aria-label="Seller view" aria-pressed="true"><svg class="person" aria-hidden="true"><use href="#i-seller"/></svg><span>Seller</span></button></div>
       <span id="model-status" class="connection checking" role="status"><span class="status-dot"></span><span>Checking model</span></span>
       <button id="export" class="icon-button" aria-label="Export conversation" data-tooltip="Export conversation" disabled><i data-lucide="download"></i></button>
       <button id="new-session" class="button secondary"><i data-lucide="rotate-ccw"></i><span>New session</span></button>
@@ -74,10 +76,10 @@
 
     <main class="main-panel">
       <section id="conversation-view" class="view conversation-view" aria-label="Conversation">
-        <div class="conversation-heading"><div><span class="eyebrow" id="pipeline-label">VOICE-TRAINED AGENT</span><h1>Conversation</h1></div><div class="conversation-meta"><span id="engine-label" class="tag">PPO + Hybrid</span><span id="turn-count">0 turns</span></div></div>
+        <div class="conversation-heading"><div><span class="eyebrow" id="pipeline-label">VOICE-TRAINED AGENT</span><h1>Your insurance conversation</h1></div><div class="conversation-meta"><span id="engine-label" class="tag">PPO + Hybrid</span><span id="turn-count">0 turns</span></div></div>
         <div class="stage-strip" aria-label="Conversation stage"><span data-stage="greeting" class="current"><span>1</span>Greeting</span><i data-lucide="chevron-right"></i><span data-stage="discovery"><span>2</span>Discovery</span><i data-lucide="chevron-right"></i><span data-stage="evaluation"><span>3</span>Review</span><i data-lucide="chevron-right"></i><span data-stage="commitment"><span>4</span>Interest</span><i data-lucide="chevron-right"></i><span data-stage="closed"><span>5</span>Closed</span></div>
         <div class="chat-log" id="chat-log" role="log" aria-label="Chat messages" aria-live="polite">
-          <div class="empty-chat" id="empty-chat"><span class="empty-symbol"><i data-lucide="messages-square"></i></span><h2>New conversation</h2><p id="empty-profile">Family-oriented buyer / Age 35</p><div class="starter-messages"><button data-message="I need health insurance for my family.">I need health insurance for my family.<i data-lucide="arrow-up-right"></i></button><button data-message="Show me published premiums for family health insurance. We are 2 adults and 1 child in Kolkata. The eldest adult is 35. The child is 8. We need 10 lakh cover and our budget is ₹2,000/month.">Compare published health premiums<i data-lucide="arrow-up-right"></i></button></div></div>
+          <div class="empty-chat" id="empty-chat"><h2 id="greeting">What would you like to protect?</h2><p id="empty-profile">Family-oriented buyer / Age 35</p><div class="shelf"><button data-message="I need health insurance for my family."><i data-lucide="users-round"></i><span><strong>Your family’s health</strong><small>Hospital cover for the people at home</small></span><b>Ask about it</b></button><button data-message="I want life insurance to protect my family."><i data-lucide="shield"></i><span><strong>Your family’s income</strong><small>Life protection if something happens to you</small></span><b>Ask about it</b></button><button data-message="Show me published premiums for family health insurance. We are 2 adults and 1 child in Kolkata. The eldest adult is 35. The child is 8. We need 10 lakh cover and our budget is ₹2,000/month."><i data-lucide="wallet"></i><span><strong>Your budget</strong><small>Compare published health premiums</small></span><b>Ask about it</b></button></div><div class="promise"><div><strong>Ask about exclusions</strong>Know what is not covered before you decide.</div><div><strong>Set your limit</strong>Tell the agent what you can pay each month.</div><div><strong>Say no anytime</strong>The conversation ends when you decline.</div></div></div>
         </div>
         <div class="error-banner" id="error-banner" role="alert" hidden><i data-lucide="circle-alert"></i><span id="error-text"></span><button id="retry-message" class="text-button" hidden>Retry</button><button id="dismiss-error" class="icon-button" aria-label="Dismiss error"><i data-lucide="x"></i></button></div>
         <div class="conversation-closed" id="conversation-closed" hidden><i data-lucide="check-check"></i><span>Conversation ended. Buyer rejection respected.</span><button id="restart" class="text-button">New session</button></div>
@@ -94,7 +96,7 @@
           <div id="voice-feedback" class="voice-feedback" role="status" hidden></div>
           <div id="transcript-review" class="transcript-review" hidden><i data-lucide="file-pen-line"></i><span id="transcript-review-label" role="status">Transcript awaiting confirmation</span><button id="play-voice-question" class="icon-button" type="button" aria-label="Play confirmation question" hidden><i data-lucide="volume-2"></i></button><button id="discard-transcript" class="icon-button" type="button" aria-label="Discard transcript" data-tooltip="Discard transcript"><i data-lucide="x"></i></button></div>
           <div class="quick-replies" id="quick-replies"><button data-message="I already have a 5 lakh policy.">Already insured</button><button data-message="The premium is too expensive.">Price concern</button><button data-message="What are the exclusions?">Exclusions</button><button data-message="No, I am not interested. Please stop.">Not interested</button></div>
-          <form class="composer" id="message-form"><label class="sr-only" for="message">Buyer message</label><textarea id="message" rows="2" maxlength="2000" placeholder="Write the buyer's message..." required></textarea><div class="composer-toolbar"><span class="composer-role"><i data-lucide="user-round"></i>Buyer<span id="character-count">0 / 2000</span></span><div class="composer-actions"><input id="audio-file" type="file" accept=".wav,audio/wav" hidden><button id="upload-audio" class="icon-button" type="button" aria-label="Upload buyer WAV" data-tooltip="Upload 16 kHz mono PCM WAV"><i data-lucide="file-audio"></i></button><button id="record" class="icon-button" type="button" aria-label="Record buyer voice" data-tooltip="Record buyer voice"><i data-lucide="mic"></i></button><button id="send" class="send-button" type="submit" aria-label="Send buyer message" data-tooltip="Send message" disabled><i data-lucide="arrow-up"></i></button></div></div></form>
+          <form class="composer" id="message-form"><label class="sr-only" for="message">Buyer message</label><textarea id="message" rows="2" maxlength="2000" placeholder="Ask about cover, price or exclusions…" required></textarea><div class="composer-toolbar"><span class="composer-role"><i data-lucide="user-round"></i>Buyer<span id="character-count">0 / 2000</span></span><div class="composer-actions"><input id="audio-file" type="file" accept=".wav,audio/wav" hidden><button id="upload-audio" class="icon-button" type="button" aria-label="Upload buyer WAV" data-tooltip="Upload 16 kHz mono PCM WAV"><i data-lucide="file-audio"></i></button><button id="record" class="icon-button" type="button" aria-label="Record buyer voice" data-tooltip="Record buyer voice"><i data-lucide="mic"></i></button><button id="send" class="send-button" type="submit" aria-label="Send buyer message" data-tooltip="Send message" disabled><i data-lucide="arrow-up"></i></button></div></div></form>
           <div class="composer-status"><span id="response-status" role="status" aria-live="polite"><span class="status-dot"></span>Ready</span><span>Research only / Not insurance advice</span></div>
         </div>
       </section>
@@ -223,5 +225,13 @@
     </form>
   </dialog>
   <dialog id="reset-dialog"><div class="dialog-icon"><i data-lucide="rotate-ccw"></i></div><h2>Start a new session?</h2><p>A new session replaces the current conversation and quote workspace. Export the records you need first.</p><div class="dialog-actions"><button id="cancel-reset" class="button secondary">Cancel</button><button id="confirm-reset" class="button primary">New session</button></div></dialog>
+  <dialog id="welcome" aria-labelledby="welcome-title">
+    <div class="meet"><svg class="person" aria-hidden="true"><use href="#i-buyer"/></svg><i></i><svg class="person" aria-hidden="true"><use href="#i-seller"/></svg></div>
+    <h2 id="welcome-title">Welcome to InsureMind</h2>
+    <p>Pull up a chair. Tell us who you are.</p>
+    <input id="welcome-name" maxlength="30" autocomplete="given-name" placeholder="Your first name" aria-label="Your first name (optional)">
+    <div class="enter"><button type="button" data-enter="buyer"><strong>I’m buying</strong><small>Explore cover</small></button><button type="button" data-enter="seller"><strong>I’m selling</strong><small>Open agent desk</small></button></div>
+    <footer>Research prototype. Not insurance advice.</footer>
+  </dialog>
 </body>
 </html>
