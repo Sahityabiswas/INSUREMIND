@@ -7,6 +7,7 @@ const hostedMobile = cloudMobile || (location.protocol === "https:" && location.
 const conversationHome = $("#empty-chat");
 const welcomeDialog = $("#welcome");
 const workspacePreferenceKey = "insuremind-workspace-view";
+const workspaceTitle = document.title;
 let mobileConnection = null;
 let visitor = "";
 const state = {session: null, policy: "ppo", generator: cloudMobile ? "openrouter" : "hybrid", pipeline: "voice", busy: false, dirty: false,
@@ -1292,6 +1293,51 @@ function exportConversation() {
   toast("Conversation exported");
 }
 
+function transcriptMessage(role, speaker, text) {
+  const message = element("div", `transcript-message transcript-${role}`);
+  message.append(element("h3", "transcript-speaker", speaker), element("p", "transcript-text", text));
+  return message;
+}
+
+function finishTranscriptPrint() {
+  if (!document.body.classList.contains("printing-transcript")) return;
+  document.body.classList.remove("printing-transcript");
+  document.title = workspaceTitle;
+  $("#conversation-transcript").replaceChildren();
+}
+
+function printConversation() {
+  const session = state.session;
+  if (!session?.history.length) return;
+  const report = $("#conversation-transcript");
+  const header = element("header", "transcript-heading");
+  const brand = element("div", "transcript-brand");
+  brand.append(icon("shield-check"), element("span", "", "InsureMind"));
+  const sessionLabel = session.id.slice(0, 6).toUpperCase();
+  const turnCount = session.history.length;
+  const exportedOn = new Date().toLocaleDateString(undefined, {year: "numeric", month: "long", day: "numeric"});
+  header.append(brand, element("h1", "", "Conversation transcript"),
+    element("p", "transcript-summary", `Session ${sessionLabel} · ${turnCount} ${turnCount === 1 ? "turn" : "turns"} · ${exportedOn}`));
+  report.replaceChildren(header);
+  session.history.forEach((entry, index) => {
+    const turn = element("article", "transcript-turn");
+    const timestamp = entry.timestamp ? ` · ${clock(entry.timestamp)}` : "";
+    turn.append(element("h2", "transcript-turn-heading", `Turn ${index + 1}${timestamp}`),
+      transcriptMessage("buyer", visitor || "Buyer", entry.customer),
+      transcriptMessage("agent", "InsureMind agent", entry.response.text));
+    report.append(turn);
+  });
+  icons();
+  document.title = `InsureMind - Conversation ${sessionLabel}`;
+  document.body.classList.add("printing-transcript");
+  try {
+    window.print();
+  } catch (error) {
+    finishTranscriptPrint();
+    toast(errorMessage(error));
+  }
+}
+
 setupTermFields("#quote-term-fields", true);
 setupTermFields("#existing-term-fields", false);
 if (hostedMobile && !cloudMobile) $("[data-view='advisor'].nav-button").hidden = true;
@@ -1361,7 +1407,16 @@ document.addEventListener("click", (event) => {
   $("#message").value = button.dataset.message;
   $("#message").dispatchEvent(new Event("input")); $("#message").focus();
 });
-$("#export").onclick = exportConversation;
+$("#export").onclick = () => $("#export-dialog").showModal();
+$("#export-json").onclick = () => {
+  $("#export-dialog").close();
+  exportConversation();
+};
+$("#export-pdf").onclick = () => {
+  $("#export-dialog").close();
+  printConversation();
+};
+window.addEventListener("afterprint", finishTranscriptPrint);
 $("#retry-message").onclick = () => state.failed?.audio ? sendAudio(state.failed.audio, state.failed) : sendMessage(state.failed);
 $("#dismiss-error").onclick = hideError;
 $("#discard-transcript").onclick = () => {

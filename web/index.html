@@ -6,10 +6,10 @@
   <meta name="theme-color" content="#f4efe4">
   <title>InsureMind | Talk insurance, decide calmly</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="styles.css?v=welcome1">
+  <link rel="stylesheet" href="styles.css?v=pdf1">
   <script src="vendor/lucide.min.js" defer></script>
   <script src="audio.js" defer></script>
-  <script src="app.js?v=welcome1" defer></script>
+  <script src="app.js?v=pdf1" defer></script>
 </head>
 <body data-role="seller">
 <svg xmlns="http://www.w3.org/2000/svg" hidden><symbol id="i-buyer" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-1a8 8 0 0 1 16 0v1"/><path d="M9.5 17.5 12 15.5l2.5 2V21h-5z"/></symbol><symbol id="i-seller" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-1a8 8 0 0 1 16 0v1"/><path d="m9 12.6 3 3 3-3M12 15.6 11 19l1 2 1-2z"/></symbol></svg>
@@ -27,7 +27,7 @@
     <div class="top-actions">
       <div class="role-switch" role="group" aria-label="View as"><button type="button" data-role-choice="buyer" aria-label="Buyer view" aria-pressed="false"><svg class="person" aria-hidden="true"><use href="#i-buyer"/></svg><span>Buyer</span></button><button type="button" data-role-choice="seller" aria-label="Seller view" aria-pressed="true"><svg class="person" aria-hidden="true"><use href="#i-seller"/></svg><span>Seller</span></button></div>
       <span id="model-status" class="connection checking" role="status"><span class="status-dot"></span><span>Checking model</span></span>
-      <button id="export" class="icon-button" aria-label="Export conversation" data-tooltip="Export conversation" disabled><i data-lucide="download"></i></button>
+      <button id="export" class="icon-button" aria-label="Export conversation" aria-haspopup="dialog" aria-controls="export-dialog" data-tooltip="Export conversation" disabled><i data-lucide="download"></i></button>
       <button id="new-session" class="button secondary"><i data-lucide="rotate-ccw"></i><span>New session</span></button>
     </div>
   </header>
@@ -224,6 +224,21 @@
       <button id="mobile-connect-button" class="button primary" type="submit">Connect</button>
     </form>
   </dialog>
+  <dialog id="export-dialog" aria-labelledby="export-title">
+    <div class="dialog-icon"><i data-lucide="download"></i></div>
+    <h2 id="export-title">Export conversation</h2>
+    <div class="export-formats">
+      <button id="export-pdf" class="export-format" type="button">
+        <i data-lucide="file-text" aria-hidden="true"></i>
+        <span><strong>Save as PDF</strong><small>Styled transcript in your browser’s print dialog</small></span>
+      </button>
+      <button id="export-json" class="export-format" type="button">
+        <i data-lucide="download" aria-hidden="true"></i>
+        <span><strong>Download JSON</strong><small>Conversation and session data</small></span>
+      </button>
+    </div>
+    <form method="dialog" class="dialog-actions"><button class="button secondary">Cancel</button></form>
+  </dialog>
   <dialog id="reset-dialog"><div class="dialog-icon"><i data-lucide="rotate-ccw"></i></div><h2>Start a new session?</h2><p>A new session replaces the current conversation and quote workspace. Export the records you need first.</p><div class="dialog-actions"><button id="cancel-reset" class="button secondary">Cancel</button><button id="confirm-reset" class="button primary">New session</button></div></dialog>
   <dialog id="welcome" aria-labelledby="welcome-title">
     <div class="meet"><svg class="person" aria-hidden="true"><use href="#i-buyer"/></svg><i></i><svg class="person" aria-hidden="true"><use href="#i-seller"/></svg></div>
@@ -233,5 +248,6 @@
     <div class="enter"><button type="button" data-enter="buyer"><strong>I’m buying</strong><small>Explore cover</small></button><button type="button" data-enter="seller"><strong>I’m selling</strong><small>Open agent desk</small></button></div>
     <footer>Research prototype. Not insurance advice.</footer>
   </dialog>
+  <section id="conversation-transcript" aria-label="Conversation transcript"></section>
 </body>
 </html>

@@ -24,6 +24,8 @@ flowchart TD
 
 The browser is the interface. The Python server owns session state and decisions. The same `ConversationSession` class is used by the browser/API, command-line clients and the negotiation simulator. The session keeps confirmed buyer details, recent dialogue, previously asked questions, current quote evidence, and the status of any sandbox application. The browser's **Decisions** view shows the action source, allowed moves, selected move and the evidence used. Session data is held in server memory. A front end hosted on GitHub Pages still needs a reachable Python backend for conversation, inference and voice. [Browser server](../demo_server.py) · [Conversation engine](../src/conversation.py) · [Browser UI](../web/app.js)
 
+In either Buyer or Seller view, open **Export conversation** and choose **Save as PDF**. Select the PDF destination in the browser's print dialog to save the session's buyer messages and agent replies in chronological order. **Download JSON** saves the full session data. Run `tests/demo_browser.cjs` with `DEMO_PDF_EXPORT_ONLY=1` to exercise both export options and render a browser test transcript.
+
 ### 1.1 Which model does which job
 
 | Component | Implementation | Inputs and outputs |

@@ -74,6 +74,50 @@ async function main() {
     assert.equal(await page.locator("[data-role-choice='seller']").getAttribute("aria-pressed"), "true");
     await page.locator(".buyer-panel").waitFor({state: "visible"});
   }
+  async function checkConversationPdf() {
+    assert(await page.locator("#export").isDisabled());
+    await send("I already have ₹5 lakh of family health cover. I’d like to compare ₹10 lakh cover.");
+    await send("Can you explain the deductible?\nPlease also explain the waiting period.");
+
+    const expected = await page.evaluate(() => {
+      const liveHistory = state.session.history;
+      const followup = "Please compare the annual deductible, room eligibility, and any waiting periods before I decide.";
+      const answer = "We can confirm the costs and limits from the written terms. If the premium works for your household, the next step is a review of the benefit schedule.";
+      state.session.history = [...liveHistory, ...Array.from({length: 10}, (_, index) => ({
+        timestamp: "2026-12-14T09:30:00+05:30",
+        customer: `Buyer note ${index + 1}. ${followup}`,
+        response: {text: `Agent follow-up ${index + 1}. ${answer}`},
+      }))];
+      const originalPrint = window.print;
+      window.print = () => {
+        document.body.dataset.printRequested = "true";
+        window.print = originalPrint;
+        state.session.history = liveHistory;
+      };
+      return state.session.history.flatMap(({customer, response}) => [customer, response.text]);
+    });
+
+    await page.setViewportSize({width: 390, height: 844});
+    await page.getByRole("button", {name: "Buyer view"}).click();
+    await page.getByRole("button", {name: "Export conversation"}).click();
+    await noOverflow();
+    await page.locator("#export-pdf").click();
+    assert.equal(await page.locator("body").getAttribute("data-print-requested"), "true");
+    assert.deepStrictEqual(await page.locator("#conversation-transcript .transcript-text").allTextContents(), expected);
+    assert.equal(await page.locator("#conversation-transcript .transcript-turn").count(), expected.length / 2);
+    await page.pdf({path: path.join(artifacts, "ui-conversation-transcript.pdf"), preferCSSPageSize: true, printBackground: true});
+    fs.writeFileSync(path.join(artifacts, "ui-conversation-transcript-expected.json"), JSON.stringify(expected), "utf8");
+    await page.evaluate(() => window.dispatchEvent(new Event("afterprint")));
+    assert.equal(await page.locator("#conversation-transcript").textContent(), "");
+
+    const download = page.waitForEvent("download");
+    await page.getByRole("button", {name: "Export conversation"}).click();
+    await page.locator("#export-json").click();
+    assert.match((await download).suggestedFilename(), /^insurance-demo-.*\.json$/);
+    await noOverflow();
+    assert.deepStrictEqual(errors, [], "No browser JavaScript or asset errors during export");
+    console.log("PASS conversation PDF and JSON export from the mobile Buyer view");
+  }
   async function checkFamilyNegotiation() {
     await page.locator("[data-scenario='family-negotiation']").click();
     await page.waitForFunction(() => state.session?.settings.practice_scenario === "family_negotiation" && !state.busy);
@@ -292,7 +336,7 @@ async function main() {
   }
 
   try {
-    await page.goto(url);
+    await page.goto(url, {waitUntil: "domcontentloaded", timeout: 120000});
     if (process.env.DEMO_CLOUD_KEY) {
       const denied = await context.request.get(new URL("/api/status", url).href);
       assert.equal(denied.status(), 401);
@@ -354,13 +398,15 @@ async function main() {
     const quality = process.env.DEMO_NEGOTIATION_QUALITY_ONLY === "1";
     const premiumEstimate = process.env.DEMO_PREMIUM_ESTIMATE_ONLY === "1";
     const familyNegotiation = process.env.DEMO_FAMILY_NEGOTIATION_ONLY === "1";
-    if (process.env.DEMO_REFERENCE_ONLY === "1" || process.env.DEMO_ADVISOR_ONLY === "1" || quotePPO || sandboxSales || quality || premiumEstimate || familyNegotiation) {
+    const pdfExport = process.env.DEMO_PDF_EXPORT_ONLY === "1";
+    if (process.env.DEMO_REFERENCE_ONLY === "1" || process.env.DEMO_ADVISOR_ONLY === "1" || quotePPO || sandboxSales || quality || premiumEstimate || familyNegotiation || pdfExport) {
       await page.locator("[data-pipeline='text']").click();
       await page.locator(quotePPO || sandboxSales || quality ? "[data-policy='ppo']" : "[data-policy='rule']").click();
       await page.locator("#nlp-backend").selectOption("nb");
       await page.locator("[data-generator='template']").click();
       await apply();
-      if (familyNegotiation) await checkFamilyNegotiation();
+      if (pdfExport) await checkConversationPdf();
+      else if (familyNegotiation) await checkFamilyNegotiation();
       else if (premiumEstimate) await checkPremiumEstimate();
       else if (quality) await checkNegotiationQuality();
       else if (sandboxSales) await checkSandboxSales();
@@ -406,6 +452,7 @@ async function main() {
     assert(await page.locator("#conversation-closed").isVisible());
     const downloadPromise = page.waitForEvent("download");
     await page.locator("#export").click();
+    await page.locator("#export-json").click();
     const download = await downloadPromise;
     const transcript = path.join(artifacts, "ui-transcript.json");
     await download.saveAs(transcript);
