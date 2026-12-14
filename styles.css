@@ -346,7 +346,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .promise{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:22px;font-size:12px;color:var(--soft-ink)}
 .promise strong{display:block;font:600 15px var(--serif);color:var(--ink);margin-bottom:3px}
 /* customer view hides research tooling */
-body[data-role=buyer] :is(.buyer-panel,.inspector-panel,.mobile-panels,.workspace-bar,#export,#model-status,.voice-toolbar>label,.conversation-meta,.message-source,.message-inspect:not([type=button]),.message-footer>span,[data-view=results].nav-button){display:none!important}
+body[data-role=buyer] :is(.buyer-panel,.inspector-panel,.mobile-panels,.workspace-bar,#model-status,.voice-toolbar>label,.conversation-meta,.message-source,.message-inspect:not([type=button]),.message-footer>span,[data-view=results].nav-button){display:none!important}
 body[data-role=buyer] .workspace{grid-template-columns:minmax(0,1fr)!important}
 body[data-role=buyer] .workspace .main-panel{display:block}
 body[data-role=buyer] #conversation-view:not([hidden]){display:flex}
@@ -369,3 +369,39 @@ body[data-role=buyer] #conversation-view{max-width:860px;width:100%;margin:0 aut
 @media(max-width:650px){.topbar{height:auto;min-height:104px;padding-bottom:0}.role-switch{order:2;margin-left:auto}.role-switch span{display:none}.promise{grid-template-columns:1fr}.brand{font-size:18px}.brand-caption{display:none}
  body[data-role=buyer] .workspace{height:calc(100dvh - 110px)!important}}
 body[data-role=buyer] #empty-profile,body[data-role=buyer] .conversation-heading .eyebrow{display:none}
+
+#export-dialog{background:var(--card);border-color:var(--rule);color:var(--ink);border-radius:14px}
+#export-dialog .dialog-icon{color:var(--brick);background:var(--paper)}
+.export-formats{display:grid;gap:9px;margin:18px 0}
+.export-format{display:flex;align-items:center;gap:12px;border:1px solid var(--rule);border-radius:9px;padding:12px;width:100%;text-align:left}
+.export-format:first-child{border-color:var(--brick)}
+.export-format svg{color:var(--brick)}
+.export-format strong,.export-format small{display:block}
+.export-format strong{font:600 16px var(--serif)}
+.export-format small{font-size:12px;line-height:1.4;margin-top:3px;color:var(--soft-ink)}
+.export-format:hover{background:var(--paper)}
+#conversation-transcript{display:none}
+
+@media print{
+  @page transcript{
+    size:A4;
+    margin:13mm 15mm 16mm;
+    @bottom-left{content:"InsureMind";color:#6b645a;font:9pt "Segoe UI",sans-serif}
+    @bottom-right{content:"Page " counter(page) " of " counter(pages);color:#6b645a;font:9pt "Segoe UI",sans-serif}
+  }
+  body.printing-transcript{background:var(--card);color:var(--ink);overflow:visible;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+  body.printing-transcript > :not(#conversation-transcript){display:none!important}
+  body.printing-transcript #conversation-transcript{display:block;page:transcript;font-size:11pt;line-height:1.5}
+  .transcript-heading{padding:8mm 8mm 7mm;background:var(--paper);border-top:3px solid var(--brick);margin-bottom:7mm;break-after:avoid}
+  .transcript-brand{display:flex;align-items:center;gap:6pt;color:var(--brick);font:600 13pt var(--serif)}
+  .transcript-brand svg{width:15pt;height:15pt}
+  .transcript-heading h1{font-size:27pt;margin:4mm 0 2mm;line-height:1.15}
+  .transcript-summary{font-size:10pt;color:var(--soft-ink)}
+  .transcript-turn{margin-bottom:5mm;break-inside:avoid}
+  .transcript-turn-heading{font:600 10pt "Segoe UI",sans-serif;color:var(--soft-ink);margin:0 0 2mm;break-after:avoid}
+  .transcript-message{border:1px solid var(--rule);border-left:3px solid var(--ink);border-radius:5pt;padding:3mm 4mm;margin-bottom:2mm;box-decoration-break:clone;-webkit-box-decoration-break:clone}
+  .transcript-buyer{background:var(--paper);border-left-color:var(--brick)}
+  .transcript-speaker{font-size:12pt;margin:0 0 1mm;break-after:avoid}
+  .transcript-buyer .transcript-speaker{color:var(--brick)}
+  .transcript-text{white-space:pre-wrap;overflow-wrap:anywhere;orphans:2;widows:2}
+}
