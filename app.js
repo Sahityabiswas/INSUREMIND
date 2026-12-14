@@ -450,8 +450,17 @@ function renderInspector(entry) {
     const negotiation = buyer.family_negotiation;
     if (negotiation) {
       if (negotiation.current_cover != null) $("#buyer-state").append(statePair("Buyer-stated existing cover", advisorMoney(negotiation.current_cover)));
+      if (negotiation.cover_source === "employer") $("#buyer-state").append(statePair("Existing cover source", "Employer"));
+      if (negotiation.employer_continuation) $("#runtime-trace").append(
+        statePair("Employer cover after leaving", human(negotiation.employer_continuation)));
       if (negotiation.competitor_offer?.value != null) $("#runtime-trace").append(
         statePair("Buyer-reported competitor premium", advisorBudgetLimit(negotiation.competitor_offer), true));
+      const terms = negotiation.competitor_terms;
+      if (terms?.cover != null) $("#runtime-trace").append(statePair("Buyer-reported competitor cover", advisorMoney(terms.cover)));
+      if (terms?.deductible != null) $("#runtime-trace").append(statePair("Buyer-reported competitor deductible", advisorMoney(terms.deductible)));
+      if (terms?.copay != null) $("#runtime-trace").append(statePair("Buyer-reported competitor co-pay", `${terms.copay}%`));
+      if (terms?.room) $("#runtime-trace").append(statePair("Buyer-reported competitor room eligibility", human(terms.room)));
+      if (terms?.waiting != null) $("#runtime-trace").append(statePair("Buyer-reported competitor pre-existing condition wait", `${terms.waiting} months`));
       if (negotiation.unresolved_concerns.length) $("#runtime-trace").append(
         statePair("Open buyer concerns", negotiation.unresolved_concerns.map(human).join(", ")));
     }
